@@ -31,6 +31,12 @@ export function AccessCodeGuard({ children }: { children: ReactNode }) {
               loading: false,
             });
             setSession({ role: data.role ?? null, name: data.name ?? null });
+            // The mount-time provider sync can run before the role is known.
+            // Re-sync for learners so their voice follows the server's setup
+            // (see learnerTtsOverride in lib/store/settings.ts).
+            if (data.authenticated && data.role === 'learner') {
+              void useSettingsStore.getState().fetchServerProviders();
+            }
           }
         },
       )

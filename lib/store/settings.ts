@@ -34,6 +34,8 @@ import { VIDEO_PROVIDERS } from '@/lib/media/video-providers';
 import { WEB_SEARCH_PROVIDERS, buildWebSearchFallbackOrder } from '@/lib/web-search/constants';
 import type { BaiduSubSources, WebSearchProviderId } from '@/lib/web-search/types';
 import { createLogger } from '@/lib/logger';
+import { useAccessRoleStore } from '@/lib/store/access-role';
+import { learnerTtsOverride } from '@/lib/store/learner-voice';
 import {
   validateProvider,
   resolveSelectedModel,
@@ -1892,6 +1894,22 @@ export const useSettingsStore = create<SettingsState>()(
                 if (serverVideoIds.length > 0 && !state.videoGenerationEnabled) {
                   autoVideoEnabled = true;
                 }
+              }
+
+              // Learners cannot open Settings (it is hidden for them), so the
+              // server's voice setup decides for them on every sync, not only
+              // on this browser's first run. Mute stays theirs to toggle.
+              if (useAccessRoleStore.getState().role === 'learner') {
+                const learnerVoice = learnerTtsOverride(
+                  { ttsEnabled: state.ttsEnabled, ttsProviderId: state.ttsProviderId },
+                  data.tts,
+                  newTTSConfig,
+                );
+                if (learnerVoice.ttsProviderId) {
+                  autoTtsProvider = learnerVoice.ttsProviderId;
+                  autoTtsVoice = learnerVoice.ttsVoice;
+                }
+                if (learnerVoice.ttsEnabled) autoTtsEnabled = true;
               }
 
               // (LLM first-load auto-select removed: the symmetric provider
