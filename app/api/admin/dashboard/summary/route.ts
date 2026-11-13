@@ -13,7 +13,12 @@
 import type { NextRequest } from 'next/server';
 
 import { listAccounts } from '@/lib/persistence/accounts';
-import { listAllAssignments, listAllCompletions } from '@/lib/persistence/reporting';
+import {
+  listAllAssignments,
+  listAllCompletions,
+  listAllProgress,
+  listManualCompletions,
+} from '@/lib/persistence/reporting';
 import { getServerPersistenceProvider } from '@/lib/persistence/server-provider';
 import { buildDashboardSummary } from '@/lib/reporting/dashboard';
 import { getOwnerScopedDocumentStore } from '@/lib/server/agent-runtime/owner-scoped-documents';
@@ -38,18 +43,23 @@ export async function GET(req: NextRequest) {
     const { pool } = await getServerPersistenceProvider(connectionString);
     const store = await getOwnerScopedDocumentStore(ownerId);
 
-    const [documents, accounts, assignments, completions] = await Promise.all([
-      store.listDocuments(),
-      listAccounts(pool),
-      listAllAssignments(pool),
-      listAllCompletions(pool),
-    ]);
+    const [documents, accounts, assignments, completions, progress, manualCompletions] =
+      await Promise.all([
+        store.listDocuments(),
+        listAccounts(pool),
+        listAllAssignments(pool),
+        listAllCompletions(pool),
+        listAllProgress(pool),
+        listManualCompletions(pool),
+      ]);
 
     const summary = buildDashboardSummary({
       courses: documents.map((d) => ({ id: d.id, name: d.name })),
       learners: accounts.filter((a) => a.role === 'learner'),
       assignments,
       completions,
+      progress,
+      manualCompletions,
     });
 
     return ownerJson({ success: true, ...summary }, 200, responseHeaders);

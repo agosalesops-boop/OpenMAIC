@@ -24,6 +24,7 @@ import {
   runClassroomLoad,
 } from '@/lib/classroom/load-classroom';
 import { CourseCompletionButton } from '@/components/classroom/course-completion-button';
+import { CourseProgressTracker } from '@/components/classroom/course-progress-tracker';
 import { ClassroomHeaderExtrasProvider } from '@/components/classroom/header-extras';
 
 const log = createLogger('Classroom');
@@ -260,6 +261,7 @@ export default function ClassroomDetailPage() {
             <ClassroomHeaderExtrasProvider
               extras={<CourseCompletionButton stageId={classroomId} />}
             >
+              <CourseProgressTracker stageId={classroomId} />
               <Stage onRetryOutline={retrySingleOutline} />
             </ClassroomHeaderExtrasProvider>
           )}

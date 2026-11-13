@@ -23,12 +23,36 @@ export interface ReportCourse {
   name: string;
 }
 
+export type CourseStatus = 'not_started' | 'in_progress' | 'completed';
+
+/** Automatic progress for one learner on one course (from course_progress). */
+export interface CourseProgressSummary {
+  activeSeconds: number;
+  /** 1-based furthest scene opened. */
+  slideReached: number;
+  totalSlides: number;
+  /** First-attempt quiz score, 0-100; null when no quiz submitted. */
+  scorePercent: number | null;
+  completedAt: Date | null;
+}
+
 export interface LearnerCourseStatus {
   stageId: string;
   name: string;
   completed: boolean;
   /** ISO timestamp, null when not completed. */
   completedAt: string | null;
+  /** Not started = never opened; in progress = opened, not finished. */
+  status: CourseStatus;
+  /** Completed by hand (admin button, or before automatic tracking existed). */
+  manual: boolean;
+  /** "Slide x / N" while in progress; null when unknown. */
+  slideReached: number | null;
+  totalSlides: number | null;
+  /** Active time in seconds; null when not tracked (e.g. manual completion). */
+  activeSeconds: number | null;
+  /** First-attempt score 0-100; null when not tracked or no quiz submitted. */
+  scorePercent: number | null;
 }
 
 export interface LearnerReport {
@@ -80,6 +104,10 @@ export interface BuildSummaryInput {
   assignments: Map<string, string[]>;
   /** accountId -> (stageId -> completedAt). */
   completions: Map<string, Map<string, Date>>;
+  /** accountId -> (stageId -> automatic progress). */
+  progress?: Map<string, Map<string, CourseProgressSummary>>;
+  /** accountId -> stage ids whose completion was recorded by hand. */
+  manualCompletions?: Map<string, Set<string>>;
   now?: Date;
 }
 
@@ -93,6 +121,8 @@ export function buildLearnerReport(
   courses: ReportCourse[],
   assignedIds: string[] | undefined,
   completedAt: Map<string, Date> | undefined,
+  progress?: Map<string, CourseProgressSummary>,
+  manualIds?: Set<string>,
 ): LearnerReport {
   const unrestricted = !assignedIds || assignedIds.length === 0;
   const assignedSet = new Set(assignedIds ?? []);
@@ -100,11 +130,22 @@ export function buildLearnerReport(
 
   const statuses: LearnerCourseStatus[] = inScope.map((course) => {
     const at = completedAt?.get(course.id) ?? null;
+    const tracked = progress?.get(course.id);
+    // A manual completion with no automatic finish has no duration/score to show.
+    const manual = at !== null && (manualIds?.has(course.id) ?? false) && !tracked?.completedAt;
+    const status: CourseStatus =
+      at !== null ? 'completed' : tracked ? 'in_progress' : 'not_started';
     return {
       stageId: course.id,
       name: course.name,
       completed: at !== null,
       completedAt: at ? at.toISOString() : null,
+      status,
+      manual,
+      slideReached: tracked && !manual ? tracked.slideReached : null,
+      totalSlides: tracked && !manual ? tracked.totalSlides : null,
+      activeSeconds: tracked && !manual ? tracked.activeSeconds : null,
+      scorePercent: tracked && !manual ? tracked.scorePercent : null,
     };
   });
   const completedCount = statuses.filter((s) => s.completed).length;
@@ -137,6 +178,8 @@ export function buildDashboardSummary(input: BuildSummaryInput): DashboardSummar
         courses,
         input.assignments.get(learner.id),
         input.completions.get(learner.id),
+        input.progress?.get(learner.id),
+        input.manualCompletions?.get(learner.id),
       ),
     ),
   };
@@ -230,14 +273,31 @@ export function csvCell(value: string | number | null): string {
   return text;
 }
 
+/** "1 h 05 min", "42 min", "< 1 min"; null stays null. */
+export function formatDuration(seconds: number | null): string | null {
+  if (seconds === null) return null;
+  if (seconds < 60) return '< 1 min';
+  const totalMinutes = Math.round(seconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours === 0) return `${minutes} min`;
+  return `${hours} h ${String(minutes).padStart(2, '0')} min`;
+}
+
 export interface CsvLabels {
   ungrouped: string;
   active: string;
   revoked: string;
   assigned: string;
   unrestricted: string;
-  yes: string;
-  no: string;
+  notStarted: string;
+  /** Used when the furthest slide is unknown. */
+  inProgress: string;
+  completed: string;
+  /** Appended to "Completed" for manual completions, e.g. "(manual)". */
+  manual: string;
+  /** Word before "x / N", e.g. "Slide". */
+  slide: string;
 }
 
 export const DEFAULT_CSV_LABELS: CsvLabels = {
@@ -246,9 +306,27 @@ export const DEFAULT_CSV_LABELS: CsvLabels = {
   revoked: 'Revoked',
   assigned: 'Assigned',
   unrestricted: 'Unrestricted (whole library)',
-  yes: 'Yes',
-  no: 'No',
+  notStarted: 'Not started',
+  inProgress: 'In progress',
+  completed: 'Completed',
+  manual: '(manual)',
+  slide: 'Slide',
 };
+
+/** Status text shared by the CSV and (via its labels) the on-screen report. */
+export function courseStatusText(
+  course: LearnerCourseStatus,
+  labels: Pick<CsvLabels, 'notStarted' | 'inProgress' | 'completed' | 'manual' | 'slide'>,
+): string {
+  if (course.status === 'completed') {
+    return course.manual ? `${labels.completed} ${labels.manual}` : labels.completed;
+  }
+  if (course.status === 'not_started') return labels.notStarted;
+  if (course.slideReached && course.totalSlides) {
+    return `${labels.slide} ${course.slideReached} / ${course.totalSlides}`;
+  }
+  return labels.inProgress;
+}
 
 export const CSV_HEADER = [
   'Batch',
@@ -259,7 +337,9 @@ export const CSV_HEADER = [
   'Learner completed',
   'Learner completion %',
   'Course',
-  'Course completed',
+  'Status',
+  'Duration',
+  'Score %',
   'Completed on',
 ];
 
@@ -286,7 +366,7 @@ export function buildDashboardCsv(
         learner.completionPercent,
       ];
       if (learner.courses.length === 0) {
-        lines.push([...base, null, null, null].map(csvCell).join(','));
+        lines.push([...base, null, null, null, null, null].map(csvCell).join(','));
         continue;
       }
       for (const course of learner.courses) {
@@ -294,7 +374,9 @@ export function buildDashboardCsv(
           [
             ...base,
             course.name,
-            course.completed ? labels.yes : labels.no,
+            courseStatusText(course, labels),
+            formatDuration(course.activeSeconds),
+            course.scorePercent,
             course.completedAt ? course.completedAt.slice(0, 10) : null,
           ]
             .map(csvCell)

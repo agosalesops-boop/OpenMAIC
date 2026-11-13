@@ -1,0 +1,179 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
+import { useStageStore } from '@/lib/store/stage';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('CourseProgress');
+
+/** Fired on `window` when the server reports the course as completed. */
+export const COURSE_COMPLETED_EVENT = 'openmaic:course-completed';
+
+export interface CourseCompletedDetail {
+  stageId: string;
+}
+
+/** Send active time to the server at least this often. */
+const HEARTBEAT_MS = 30_000;
+/** Check visibility / idleness this often while counting active time. */
+const TICK_MS = 5_000;
+/** No mouse, keyboard, touch or scroll for this long = idle; time stops counting. */
+const IDLE_AFTER_MS = 5 * 60_000;
+
+const ACTIVITY_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'];
+
+function notifyCompleted(stageId: string) {
+  window.dispatchEvent(
+    new CustomEvent<CourseCompletedDetail>(COURSE_COMPLETED_EVENT, { detail: { stageId } }),
+  );
+}
+
+/** POST a quiz's result for the signed-in account (first attempt is kept server-side). */
+export async function reportQuizResult(
+  stageId: string,
+  sceneId: string,
+  earned: number,
+  total: number,
+): Promise<void> {
+  try {
+    const res = await fetch(`/api/stages/${encodeURIComponent(stageId)}/progress/quiz`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sceneId, earned, total }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { completed?: boolean };
+    if (data.completed) notifyCompleted(stageId);
+  } catch (error) {
+    log.warn('Failed to report quiz result', error);
+  }
+}
+
+/**
+ * Invisible helper mounted in the classroom page. Tracks, for the signed-in
+ * account:
+ * - which scene is on screen (each new scene is reported straight away);
+ * - active time: counted only while the tab is visible and the learner has
+ *   interacted in the last 5 minutes, sent every 30 seconds and when the
+ *   tab is hidden or closed.
+ * The server decides when the course is complete and answers with
+ * `completed`, which this component re-broadcasts as COURSE_COMPLETED_EVENT.
+ */
+interface TrackerState {
+  pendingMs: number;
+  lastActivity: number;
+  lastTick: number;
+  disabled: boolean;
+}
+
+/** Send the scene on screen (if any) plus active time collected so far. */
+function sendProgress(
+  stageId: string,
+  state: TrackerState,
+  sceneId: string | null,
+  keepalive = false,
+): void {
+  if (state.disabled) return;
+  const activeSeconds = Math.floor(state.pendingMs / 1000);
+  if (!sceneId && activeSeconds <= 0) return;
+  state.pendingMs -= activeSeconds * 1000;
+  fetch(`/api/stages/${encodeURIComponent(stageId)}/progress`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sceneId, activeSeconds }),
+    keepalive,
+  })
+    .then(async (res) => {
+      // 403 = no signed-in account (auth disabled): stop tracking quietly.
+      if (res.status === 403) {
+        state.disabled = true;
+        return;
+      }
+      if (!res.ok) return;
+      const data = (await res.json()) as { completed?: boolean };
+      if (data.completed) notifyCompleted(stageId);
+    })
+    .catch((error: unknown) => log.warn('Failed to report progress', error));
+}
+
+/** Add the time since the last tick, if the learner counts as active. */
+function tick(state: TrackerState): void {
+  const now = Date.now();
+  const active = document.visibilityState === 'visible' && now - state.lastActivity < IDLE_AFTER_MS;
+  if (active) state.pendingMs += now - state.lastTick;
+  state.lastTick = now;
+}
+
+/**
+ * Invisible helper mounted in the classroom page. Tracks, for the signed-in
+ * account:
+ * - which scene is on screen (each new scene is reported straight away);
+ * - active time: counted only while the tab is visible and the learner has
+ *   interacted (or the course moved to a new scene) in the last 5 minutes,
+ *   sent every 30 seconds and when the tab is hidden or closed.
+ * The server decides when the course is complete and answers with
+ * `completed`, which this component re-broadcasts as COURSE_COMPLETED_EVENT.
+ */
+export function CourseProgressTracker({ stageId }: { stageId: string }) {
+  const currentSceneId = useStageStore((s) => s.currentSceneId);
+  const stateRef = useRef<TrackerState>({
+    pendingMs: 0,
+    lastActivity: 0,
+    lastTick: 0,
+    disabled: false,
+  });
+
+  // Count active time; report on a heartbeat and when the tab goes away.
+  useEffect(() => {
+    const state = stateRef.current;
+    state.lastTick = Date.now();
+    state.lastActivity = Date.now();
+
+    const onActivity = () => {
+      state.lastActivity = Date.now();
+    };
+    const onVisibility = () => {
+      tick(state);
+      if (document.visibilityState === 'hidden') sendProgress(stageId, state, null, true);
+      else state.lastActivity = Date.now();
+    };
+    const onPageHide = () => {
+      tick(state);
+      sendProgress(stageId, state, null, true);
+    };
+
+    const tickTimer = window.setInterval(() => tick(state), TICK_MS);
+    const heartbeatTimer = window.setInterval(() => {
+      tick(state);
+      sendProgress(stageId, state, null);
+    }, HEARTBEAT_MS);
+    for (const name of ACTIVITY_EVENTS) {
+      window.addEventListener(name, onActivity, { passive: true, capture: true });
+    }
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+
+    return () => {
+      window.clearInterval(tickTimer);
+      window.clearInterval(heartbeatTimer);
+      for (const name of ACTIVITY_EVENTS) {
+        window.removeEventListener(name, onActivity, { capture: true });
+      }
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      tick(state);
+      sendProgress(stageId, state, null, true);
+    };
+  }, [stageId]);
+
+  // Report each scene as soon as it is on screen.
+  useEffect(() => {
+    if (!currentSceneId) return;
+    const state = stateRef.current;
+    tick(state);
+    state.lastActivity = Date.now();
+    sendProgress(stageId, state, currentSceneId);
+  }, [currentSceneId, stageId]);
+
+  return null;
+}

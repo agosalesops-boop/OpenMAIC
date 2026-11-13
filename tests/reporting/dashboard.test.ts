@@ -4,6 +4,7 @@ import {
   buildDashboardCsv,
   buildDashboardSummary,
   csvCell,
+  formatDuration,
   groupLearnersByBatch,
   summarizeForStrip,
   type LearnerInput,
@@ -165,12 +166,14 @@ describe('CSV export', () => {
     expect(csv.startsWith('﻿')).toBe(true);
     const lines = csv.slice(1).trimEnd().split('\r\n');
     expect(lines[0]).toBe(
-      'Batch,Learner,Account status,Scope,Learner courses,Learner completed,Learner completion %,Course,Course completed,Completed on',
+      'Batch,Learner,Account status,Scope,Learner courses,Learner completed,Learner completion %,Course,Status,Duration,Score %,Completed on',
     );
-    expect(lines[1]).toBe('Sept A,ANN,Active,Assigned,1,1,100,Intro,Yes,2026-09-10');
-    expect(lines[2]).toBe('Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,Intro,No,');
+    expect(lines[1]).toBe('Sept A,ANN,Active,Assigned,1,1,100,Intro,Completed,,,2026-09-10');
+    expect(lines[2]).toBe(
+      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,Intro,Not started,,,',
+    );
     expect(lines[3]).toBe(
-      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,"Pricing, advanced",No,',
+      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,"Pricing, advanced",Not started,,,',
     );
     expect(lines).toHaveLength(4);
   });
@@ -186,7 +189,95 @@ describe('CSV export', () => {
       .slice(1)
       .trimEnd()
       .split('\r\n');
-    expect(lines[1]).toBe('Ungrouped,SOLO,Active,Unrestricted (whole library),0,0,,,,');
+    expect(lines[1]).toBe('Ungrouped,SOLO,Active,Unrestricted (whole library),0,0,,,,,,');
+  });
+});
+
+describe('automatic progress in the report', () => {
+  const summary = buildDashboardSummary({
+    courses: [
+      { id: 'c1', name: 'Keno' },
+      { id: 'c2', name: 'Pricing' },
+      { id: 'c3', name: 'Soccer' },
+      { id: 'c4', name: 'Old course' },
+    ],
+    learners: [learner('ann', 'Nov A')],
+    assignments: new Map([['ann', ['c1', 'c2', 'c3', 'c4']]]),
+    completions: new Map([
+      ['ann', done({ c1: '2026-11-20T08:00:00Z', c4: '2026-11-01T00:00:00Z' })],
+    ]),
+    manualCompletions: new Map([['ann', new Set(['c4'])]]),
+    progress: new Map([
+      [
+        'ann',
+        new Map([
+          [
+            'c1',
+            {
+              activeSeconds: 2520,
+              slideReached: 12,
+              totalSlides: 12,
+              scorePercent: 75,
+              completedAt: new Date('2026-11-20T08:00:00Z'),
+            },
+          ],
+          [
+            'c2',
+            {
+              activeSeconds: 300,
+              slideReached: 3,
+              totalSlides: 8,
+              scorePercent: null,
+              completedAt: null,
+            },
+          ],
+        ]),
+      ],
+    ]),
+  });
+  const byId = Object.fromEntries(summary.learners[0].courses.map((c) => [c.stageId, c]));
+
+  it('derives not started / in progress / completed', () => {
+    expect(byId.c1.status).toBe('completed');
+    expect(byId.c2.status).toBe('in_progress');
+    expect(byId.c3.status).toBe('not_started');
+    expect(byId.c2.slideReached).toBe(3);
+    expect(byId.c2.totalSlides).toBe(8);
+  });
+
+  it('carries duration and first-attempt score for auto completions', () => {
+    expect(byId.c1.manual).toBe(false);
+    expect(byId.c1.activeSeconds).toBe(2520);
+    expect(byId.c1.scorePercent).toBe(75);
+  });
+
+  it('shows manual completions without duration or score', () => {
+    expect(byId.c4.status).toBe('completed');
+    expect(byId.c4.manual).toBe(true);
+    expect(byId.c4.activeSeconds).toBeNull();
+    expect(byId.c4.scorePercent).toBeNull();
+  });
+
+  it('writes status, duration and score to the CSV', () => {
+    const lines = buildDashboardCsv(groupLearnersByBatch(summary.learners))
+      .slice(1)
+      .trimEnd()
+      .split('\r\n');
+    expect(lines[1]).toBe('Nov A,ANN,Active,Assigned,4,2,50,Keno,Completed,42 min,75,2026-11-20');
+    expect(lines[2]).toBe(
+      'Nov A,ANN,Active,Assigned,4,2,50,Old course,Completed (manual),,,2026-11-01',
+    );
+    expect(lines[3]).toBe('Nov A,ANN,Active,Assigned,4,2,50,Pricing,Slide 3 / 8,5 min,,');
+    expect(lines[4]).toBe('Nov A,ANN,Active,Assigned,4,2,50,Soccer,Not started,,,');
+  });
+});
+
+describe('formatDuration', () => {
+  it('formats active seconds for the report', () => {
+    expect(formatDuration(null)).toBeNull();
+    expect(formatDuration(20)).toBe('< 1 min');
+    expect(formatDuration(2520)).toBe('42 min');
+    expect(formatDuration(3900)).toBe('1 h 05 min');
   });
 });
 

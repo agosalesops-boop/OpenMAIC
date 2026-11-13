@@ -21,6 +21,7 @@ import { createLogger } from '@/lib/logger';
 const log = createLogger('QuizView');
 import type { QuizQuestion } from '@/lib/types/stage';
 import { SpeechButton } from '@/components/audio/speech-button';
+import { reportQuizResult } from '@/components/classroom/course-progress-tracker';
 import { gradeChoiceQuestions, isShortAnswer, type QuestionResult } from '@/lib/quiz/grading';
 import { renderQuizMathText } from '@/lib/quiz/math-text';
 import { writeDraftRecovery } from '@/lib/quiz/persistence';
@@ -834,6 +835,13 @@ export function QuizView({ questions, sceneId, stageId }: QuizViewProps) {
         return;
       }
       if (cancelled) return;
+      // Per-learner progress: the server keeps only the first attempt's score.
+      void reportQuizResult(
+        stageId,
+        sceneId,
+        ordered.reduce((sum, r) => sum + r.earned, 0),
+        totalPoints,
+      );
       setResults(ordered);
       setPhase('reviewing');
     })();
@@ -841,7 +849,7 @@ export function QuizView({ questions, sceneId, stageId }: QuizViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [phase, questions, answers, locale, sceneId, stageId, attemptId, runtimeWriter]);
+  }, [phase, questions, answers, locale, sceneId, stageId, attemptId, runtimeWriter, totalPoints]);
 
   const handleRetry = useCallback(async () => {
     if (!attemptId || retrying) return;

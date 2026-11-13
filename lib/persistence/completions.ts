@@ -1,8 +1,10 @@
 /**
  * Minimal per-learner course completion tracking.
  *
- * A learner self-reports completion via a "Mark as complete" button in the
- * classroom viewer; there is no automatic detection of course progress. A
+ * Completions are recorded automatically (source 'auto') when a learner has
+ * viewed every scene and submitted every quiz -- see course-progress.ts. An
+ * admin can still mark a course complete by hand (source 'manual'); rows
+ * written before automatic tracking existed are all 'manual'. A
  * completion is idempotent -- re-marking an already-completed course keeps
  * the original `completed_at` rather than bumping it.
  *
@@ -21,6 +23,8 @@ CREATE TABLE IF NOT EXISTS completions (
 );
 
 CREATE INDEX IF NOT EXISTS completions_account_idx ON completions (account_id);
+
+ALTER TABLE completions ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual';
 `;
 
 export async function ensureCompletionsSchema(queryable: Queryable): Promise<void> {
@@ -29,6 +33,8 @@ export async function ensureCompletionsSchema(queryable: Queryable): Promise<voi
     if (statement !== '') await queryable.query(statement);
   }
 }
+
+export type CompletionSource = 'auto' | 'manual';
 
 interface CompletionRow extends Record<string, unknown> {
   stage_id: string;
@@ -40,12 +46,13 @@ export async function recordCompletion(
   queryable: Queryable,
   accountId: string,
   stageId: string,
+  source: CompletionSource = 'manual',
 ): Promise<void> {
   await queryable.query(
-    `INSERT INTO completions (account_id, stage_id)
-     VALUES ($1, $2)
+    `INSERT INTO completions (account_id, stage_id, source)
+     VALUES ($1, $2, $3)
      ON CONFLICT (account_id, stage_id) DO NOTHING`,
-    [accountId, stageId],
+    [accountId, stageId, source],
   );
 }
 

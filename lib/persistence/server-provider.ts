@@ -12,6 +12,7 @@ import { ensureAccountsSchema } from '@/lib/persistence/accounts';
 import { ensureSchemaOncePerDeploy } from '@/lib/persistence/schema-init-lock';
 import { ensureCourseAssignmentsSchema } from '@/lib/persistence/course-assignments';
 import { ensureCompletionsSchema } from '@/lib/persistence/completions';
+import { ensureCourseProgressSchema } from '@/lib/persistence/course-progress';
 import { lazyAssetByteStore } from '@/lib/persistence/asset-byte-store';
 import { ensureOwnerMaterialSchema } from '@/lib/persistence/owner-materials';
 import { ensureStageMetaSchema } from '@/lib/persistence/stage-meta';
@@ -56,6 +57,7 @@ async function createServerPersistenceProvider(
       await ensureAccountsSchema(q);
       await ensureCourseAssignmentsSchema(q);
       await ensureCompletionsSchema(q);
+      await ensureCourseProgressSchema(q);
     });
     const withTransaction = nodePostgresTransaction(queryable);
     const byteStore = lazyAssetByteStore(process.env.ASSET_S3_BUCKET, queryable);

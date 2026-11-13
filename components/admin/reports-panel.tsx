@@ -24,8 +24,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { useI18n } from '@/lib/hooks/use-i18n';
 import {
   buildDashboardCsv,
+  formatDuration,
   groupLearnersByBatch,
   type DashboardSummary,
+  type LearnerCourseStatus,
   type LearnerReport,
 } from '@/lib/reporting/dashboard';
 
@@ -98,6 +100,23 @@ export function ReportsPanel() {
     }
   }
 
+  function courseStatusLabel(course: LearnerCourseStatus): string {
+    if (course.status === 'completed') {
+      const done = course.completedAt
+        ? t('settings.reports.completedOn', { date: formatDate(course.completedAt) })
+        : t('settings.reports.csvCompleted');
+      return course.manual ? `${done} ${t('settings.reports.manualSuffix')}` : done;
+    }
+    if (course.status === 'not_started') return t('settings.reports.notCompleted');
+    if (course.slideReached && course.totalSlides) {
+      return t('settings.reports.slideProgress', {
+        current: String(course.slideReached),
+        total: String(course.totalSlides),
+      });
+    }
+    return t('settings.reports.inProgress');
+  }
+
   function handleExportCsv() {
     if (!summary) return;
     const csv = buildDashboardCsv(groups, {
@@ -106,8 +125,11 @@ export function ReportsPanel() {
       revoked: t('settings.accounts.statusRevoked'),
       assigned: t('settings.reports.scopeAssigned'),
       unrestricted: t('settings.reports.scopeUnrestricted'),
-      yes: t('settings.reports.csvYes'),
-      no: t('settings.reports.csvNo'),
+      notStarted: t('settings.reports.notCompleted'),
+      inProgress: t('settings.reports.inProgress'),
+      completed: t('settings.reports.csvCompleted'),
+      manual: t('settings.reports.manualSuffix'),
+      slide: t('settings.reports.csvSlide'),
     });
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -312,6 +334,19 @@ export function ReportsPanel() {
                                 </p>
                               ) : (
                                 <ul className="space-y-1 pl-5">
+                                  <li className="flex items-center gap-2 text-[11px] uppercase tracking-wide text-muted-foreground/80">
+                                    <span className="w-3.5 shrink-0" />
+                                    <span className="flex-1" />
+                                    <span className="w-40 text-right">
+                                      {t('settings.reports.columnStatus')}
+                                    </span>
+                                    <span className="w-20 text-right">
+                                      {t('settings.reports.columnDuration')}
+                                    </span>
+                                    <span className="w-14 text-right">
+                                      {t('settings.reports.columnScore')}
+                                    </span>
+                                  </li>
                                   {learner.courses.map((course) => (
                                     <li
                                       key={course.stageId}
@@ -327,12 +362,16 @@ export function ReportsPanel() {
                                       >
                                         {course.name}
                                       </span>
-                                      <span className="text-muted-foreground whitespace-nowrap">
-                                        {course.completedAt
-                                          ? t('settings.reports.completedOn', {
-                                              date: formatDate(course.completedAt),
-                                            })
-                                          : t('settings.reports.notCompleted')}
+                                      <span className="w-40 text-right text-muted-foreground whitespace-nowrap">
+                                        {courseStatusLabel(course)}
+                                      </span>
+                                      <span className="w-20 text-right tabular-nums text-muted-foreground whitespace-nowrap">
+                                        {formatDuration(course.activeSeconds) ?? '—'}
+                                      </span>
+                                      <span className="w-14 text-right tabular-nums text-muted-foreground">
+                                        {course.scorePercent === null
+                                          ? '—'
+                                          : `${course.scorePercent}%`}
                                       </span>
                                     </li>
                                   ))}
