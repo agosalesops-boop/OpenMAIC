@@ -15,6 +15,7 @@ import type { SceneOutline } from '@/lib/types/generation';
 import { createLogger } from '@/lib/logger';
 import { useCanvasStore } from '@/lib/store/canvas';
 import { useSettingsStore } from '@/lib/store/settings';
+import { useAccessRoleStore } from '@/lib/store/access-role';
 import type { StageManifest } from '@/lib/workbench/stage-freshness';
 import { applyGeneratedAgentsToRegistry } from '@/lib/orchestration/registry/store';
 import { migrateScene } from '@/lib/edit/slide-schema';
@@ -100,10 +101,26 @@ function schedulePendingSave(): void {
   }, nextSaveDelayMs());
 }
 
+/**
+ * Learners can't change course content: the server refuses those writes
+ * (403), and the failed save would be retried forever, flooding the console.
+ * Their only durable writes are the current-scene cursor and chats, which
+ * are stored outside the course document.
+ */
+const LEARNER_WRITABLE_KINDS: ReadonlySet<PendingChange['kind']> = new Set([
+  'currentScene',
+  'chats',
+]);
+
 function markPendingChanges(stageId: string | undefined, ...changes: PendingChange[]): void {
   if (!stageId || isStageDeleted(stageId)) return;
+  const allowed =
+    useAccessRoleStore.getState().role === 'learner'
+      ? changes.filter((change) => LEARNER_WRITABLE_KINDS.has(change.kind))
+      : changes;
+  if (allowed.length === 0) return;
   if (pendingStageId !== stageId) resetPendingChanges(stageId);
-  for (const change of changes) {
+  for (const change of allowed) {
     pendingRevision += 1;
     pendingChanges.set(pendingChangeKey(change), { change, revision: pendingRevision });
   }

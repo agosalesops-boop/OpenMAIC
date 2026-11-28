@@ -5,7 +5,7 @@
  * Only a SHA-256 hash of each account's access code is ever stored -- the
  * raw code is generated here, returned exactly once to the caller (at
  * creation, or at bootstrap), and can never be recovered afterwards. Losing
- * it means revoking the account and creating a new one.
+ * it means giving the account a new code with resetAccountCode().
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { customAlphabet } from 'nanoid';
@@ -97,7 +97,10 @@ function formatCode(raw: string): string {
 }
 
 function normalizeCode(code: string): string {
-  return code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return code
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
 }
 
 function hashCode(normalizedCode: string): string {
@@ -195,6 +198,46 @@ export async function revokeAccount(queryable: Queryable, id: string): Promise<b
     [id],
   );
   return existing.rows.length === 1;
+}
+
+/**
+ * Give an account a brand-new access code (e.g. the person forgot theirs).
+ * The old code stops working at once; the account id -- and with it every
+ * assignment, progress row and completion -- is kept. Returns the new code
+ * (shown once, like at creation), or null when no such account exists.
+ * Allowed on revoked accounts too: the new code works after reactivation.
+ */
+export async function resetAccountCode(
+  queryable: Queryable,
+  id: string,
+): Promise<{ account: Account; code: string } | null> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const raw = generateRawCode();
+    try {
+      const result = await queryable.query<RawAccountRow>(
+        `UPDATE accounts SET code_hash = $2 WHERE id = $1 RETURNING ${ACCOUNT_COLUMNS}`,
+        [id, hashCode(raw)],
+      );
+      const row = result.rows[0];
+      return row ? { account: toAccount(row), code: formatCode(raw) } : null;
+    } catch (error) {
+      if (!isUniqueViolation(error) || attempt === 4) throw error;
+    }
+  }
+  return null;
+}
+
+/**
+ * Undo a revoke: the account can log in again with its existing code.
+ * Idempotent on an already-active account. Returns null when no such account.
+ */
+export async function reactivateAccount(queryable: Queryable, id: string): Promise<Account | null> {
+  const result = await queryable.query<RawAccountRow>(
+    `UPDATE accounts SET revoked_at = NULL WHERE id = $1 RETURNING ${ACCOUNT_COLUMNS}`,
+    [id],
+  );
+  const row = result.rows[0];
+  return row ? toAccount(row) : null;
 }
 
 /**

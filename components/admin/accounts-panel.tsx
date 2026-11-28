@@ -2,7 +2,16 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { toast } from 'sonner';
-import { Plus, Copy, Check, ShieldCheck, GraduationCap, BookOpen, Pencil } from 'lucide-react';
+import {
+  Plus,
+  Copy,
+  Check,
+  ShieldCheck,
+  GraduationCap,
+  BookOpen,
+  Pencil,
+  KeyRound,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -16,7 +25,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -50,11 +65,20 @@ export function AccountsPanel() {
   const [newBatch, setNewBatch] = useState('');
   const [creating, setCreating] = useState(false);
 
-  const [generatedCode, setGeneratedCode] = useState<{ name: string; code: string } | null>(null);
+  const [generatedCode, setGeneratedCode] = useState<{
+    name: string;
+    code: string;
+    /** true = a reset of an existing account, false = a brand-new account. */
+    reset?: boolean;
+  } | null>(null);
   const [copied, setCopied] = useState(false);
 
   const [pendingRevoke, setPendingRevoke] = useState<AccountRow | null>(null);
   const [revoking, setRevoking] = useState(false);
+
+  const [pendingReset, setPendingReset] = useState<AccountRow | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [reactivatingId, setReactivatingId] = useState<string | null>(null);
 
   const [batchFor, setBatchFor] = useState<AccountRow | null>(null);
   const [batchDraft, setBatchDraft] = useState('');
@@ -142,6 +166,39 @@ export function AccountsPanel() {
     }
   }
 
+  async function handleConfirmReset() {
+    if (!pendingReset) return;
+    setResetting(true);
+    try {
+      const res = await fetch(`/api/accounts/${pendingReset.id}/reset-code`, { method: 'POST' });
+      if (!res.ok) throw new Error('failed');
+      const data: { code: string } = await res.json();
+      setCopied(false);
+      setGeneratedCode({ name: pendingReset.name, code: data.code, reset: true });
+      setPendingReset(null);
+    } catch {
+      toast.error(t('settings.accounts.resetCodeError'));
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  async function handleReactivate(account: AccountRow) {
+    setReactivatingId(account.id);
+    try {
+      const res = await fetch(`/api/accounts/${account.id}/reactivate`, { method: 'POST' });
+      if (!res.ok) throw new Error('failed');
+      setAccounts(
+        (prev) => prev?.map((a) => (a.id === account.id ? { ...a, revokedAt: null } : a)) ?? null,
+      );
+      toast.success(t('settings.accounts.reactivateSuccess', { name: account.name }));
+    } catch {
+      toast.error(t('settings.accounts.reactivateError'));
+    } finally {
+      setReactivatingId(null);
+    }
+  }
+
   function openBatchDialog(account: AccountRow) {
     setBatchFor(account);
     setBatchDraft(account.batchLabel ?? '');
@@ -221,7 +278,11 @@ export function AccountsPanel() {
 
   function formatDate(iso: string): string {
     try {
-      return new Date(iso).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
+      return new Date(iso).toLocaleDateString(locale, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      });
     } catch {
       return iso;
     }
@@ -291,12 +352,24 @@ export function AccountsPanel() {
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-xs text-muted-foreground">
             <tr>
-              <th className="text-left font-medium px-3 py-2">{t('settings.accounts.tableName')}</th>
-              <th className="text-left font-medium px-3 py-2">{t('settings.accounts.tableRole')}</th>
-              <th className="text-left font-medium px-3 py-2">{t('settings.accounts.tableBatch')}</th>
-              <th className="text-left font-medium px-3 py-2">{t('settings.accounts.tableStatus')}</th>
-              <th className="text-left font-medium px-3 py-2">{t('settings.accounts.tableCreated')}</th>
-              <th className="text-right font-medium px-3 py-2">{t('settings.accounts.tableActions')}</th>
+              <th className="text-left font-medium px-3 py-2">
+                {t('settings.accounts.tableName')}
+              </th>
+              <th className="text-left font-medium px-3 py-2">
+                {t('settings.accounts.tableRole')}
+              </th>
+              <th className="text-left font-medium px-3 py-2">
+                {t('settings.accounts.tableBatch')}
+              </th>
+              <th className="text-left font-medium px-3 py-2">
+                {t('settings.accounts.tableStatus')}
+              </th>
+              <th className="text-left font-medium px-3 py-2">
+                {t('settings.accounts.tableCreated')}
+              </th>
+              <th className="text-right font-medium px-3 py-2">
+                {t('settings.accounts.tableActions')}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -360,7 +433,9 @@ export function AccountsPanel() {
                     <Badge variant="secondary">{t('settings.accounts.statusActive')}</Badge>
                   )}
                 </td>
-                <td className="px-3 py-2.5 text-muted-foreground">{formatDate(account.createdAt)}</td>
+                <td className="px-3 py-2.5 text-muted-foreground">
+                  {formatDate(account.createdAt)}
+                </td>
                 <td className="px-3 py-2.5 text-right">
                   <div className="flex items-center justify-end gap-1">
                     {account.role === 'learner' && (
@@ -374,7 +449,26 @@ export function AccountsPanel() {
                         {t('settings.accounts.coursesButton')}
                       </Button>
                     )}
-                    {!account.revokedAt && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 gap-1"
+                      onClick={() => setPendingReset(account)}
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      {t('settings.accounts.resetCodeButton')}
+                    </Button>
+                    {account.revokedAt ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2"
+                        disabled={reactivatingId === account.id}
+                        onClick={() => void handleReactivate(account)}
+                      >
+                        {t('settings.accounts.reactivateButton')}
+                      </Button>
+                    ) : (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -393,12 +487,21 @@ export function AccountsPanel() {
       </div>
 
       {/* Generated-code dialog (shown exactly once, right after creation) */}
-      <Dialog open={generatedCode !== null} onOpenChange={(open) => !open && setGeneratedCode(null)}>
+      <Dialog
+        open={generatedCode !== null}
+        onOpenChange={(open) => !open && setGeneratedCode(null)}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('settings.accounts.codeGeneratedTitle')}</DialogTitle>
+            <DialogTitle>
+              {generatedCode?.reset
+                ? t('settings.accounts.codeResetTitle')
+                : t('settings.accounts.codeGeneratedTitle')}
+            </DialogTitle>
             <DialogDescription>
-              {t('settings.accounts.codeGeneratedNotice', { name: generatedCode?.name ?? '' })}
+              {generatedCode?.reset
+                ? t('settings.accounts.codeResetNotice', { name: generatedCode?.name ?? '' })
+                : t('settings.accounts.codeGeneratedNotice', { name: generatedCode?.name ?? '' })}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
@@ -407,7 +510,12 @@ export function AccountsPanel() {
               <span className="flex-1 select-all font-mono text-sm tracking-wide">
                 {generatedCode?.code}
               </span>
-              <Button variant="ghost" size="sm" className="h-7 px-2" onClick={handleCopyGeneratedCode}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2"
+                onClick={handleCopyGeneratedCode}
+              >
                 {copied ? (
                   <Check className="h-4 w-4 text-emerald-500" />
                 ) : (
@@ -471,7 +579,10 @@ export function AccountsPanel() {
       </Dialog>
 
       {/* Revoke confirmation */}
-      <AlertDialog open={pendingRevoke !== null} onOpenChange={(open) => !open && setPendingRevoke(null)}>
+      <AlertDialog
+        open={pendingRevoke !== null}
+        onOpenChange={(open) => !open && setPendingRevoke(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('settings.accounts.revokeConfirmTitle')}</AlertDialogTitle>
@@ -483,6 +594,31 @@ export function AccountsPanel() {
             <AlertDialogCancel>{t('settings.accounts.cancelButton')}</AlertDialogCancel>
             <AlertDialogAction disabled={revoking} onClick={handleConfirmRevoke}>
               {t('settings.accounts.revokeButton')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Reset-code confirmation */}
+      <AlertDialog
+        open={pendingReset !== null}
+        onOpenChange={(open) => !open && setPendingReset(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('settings.accounts.resetCodeConfirmTitle', { name: pendingReset?.name ?? '' })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('settings.accounts.resetCodeConfirmDescription', {
+                name: pendingReset?.name ?? '',
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('settings.accounts.cancelButton')}</AlertDialogCancel>
+            <AlertDialogAction disabled={resetting} onClick={handleConfirmReset}>
+              {t('settings.accounts.resetCodeButton')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -8,6 +8,8 @@ import {
   getAccountById,
   listAccounts,
   normalizeBatchLabel,
+  reactivateAccount,
+  resetAccountCode,
   revokeAccount,
   updateAccountBatchLabel,
   verifyAccountCode,
@@ -107,6 +109,40 @@ describe('accounts', () => {
 
   it('revoking an id that never existed reports failure', async () => {
     expect(await revokeAccount(pool as never, 'acct_does_not_exist')).toBe(false);
+  });
+
+  describe('reset code / reactivate', () => {
+    it('gives the same account a new code; the old code stops working', async () => {
+      const { account, code: oldCode } = await createAccount(pool as never, 'Forgetful', 'learner');
+
+      const result = await resetAccountCode(pool as never, account.id);
+      expect(result?.account.id).toBe(account.id);
+      expect(result?.code).toMatch(/^[A-Z0-9]{5}-[A-Z0-9]{5}$/);
+      expect(result?.code).not.toBe(oldCode);
+
+      expect(await verifyAccountCode(pool as never, oldCode)).toBeNull();
+      expect((await verifyAccountCode(pool as never, result!.code))?.id).toBe(account.id);
+    });
+
+    it('reports a missing account when resetting an unknown id', async () => {
+      expect(await resetAccountCode(pool as never, 'acct_does_not_exist')).toBeNull();
+    });
+
+    it('reactivates a revoked account so its existing code works again', async () => {
+      const { account, code } = await createAccount(pool as never, 'Comeback', 'learner');
+      await revokeAccount(pool as never, account.id);
+      expect(await verifyAccountCode(pool as never, code)).toBeNull();
+
+      const reactivated = await reactivateAccount(pool as never, account.id);
+      expect(reactivated?.revokedAt).toBeNull();
+      expect((await verifyAccountCode(pool as never, code))?.id).toBe(account.id);
+      // Idempotent on an active account.
+      expect((await reactivateAccount(pool as never, account.id))?.revokedAt).toBeNull();
+    });
+
+    it('reports a missing account when reactivating an unknown id', async () => {
+      expect(await reactivateAccount(pool as never, 'acct_does_not_exist')).toBeNull();
+    });
   });
 
   describe('verifyLoginCode / bootstrap', () => {
