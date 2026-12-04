@@ -17,7 +17,6 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   Select,
   SelectContent,
@@ -45,6 +44,12 @@ import {
 import { useI18n } from '@/lib/hooks/use-i18n';
 import type { AccountRole } from '@/lib/persistence/accounts';
 import { BATCH_LABEL_MAX_LENGTH } from '@/lib/accounts/batch-label';
+import {
+  groupCoursesByFolder,
+  type PickerCourse,
+  type PickerFolder,
+} from '@/lib/accounts/course-tree';
+import { CoursePicker } from '@/components/admin/course-picker';
 
 interface AccountRow {
   id: string;
@@ -85,11 +90,19 @@ export function AccountsPanel() {
   const [savingBatch, setSavingBatch] = useState(false);
 
   const [coursesFor, setCoursesFor] = useState<AccountRow | null>(null);
-  const [allCourses, setAllCourses] = useState<{ id: string; name: string }[] | null>(null);
+  const [allCourses, setAllCourses] = useState<PickerCourse[] | null>(null);
+  const [folders, setFolders] = useState<PickerFolder[]>([]);
   const [assignedIds, setAssignedIds] = useState<Set<string> | null>(null);
   const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
   const [coursesLoadError, setCoursesLoadError] = useState(false);
   const [savingCourses, setSavingCourses] = useState(false);
+
+  // Bulk assignment: tick learners, then add courses to all of them at once.
+  const [selectedLearners, setSelectedLearners] = useState<Set<string>>(new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkCourses, setBulkCourses] = useState<Set<string>>(new Set());
+  const [bulkConfirm, setBulkConfirm] = useState(false);
+  const [bulkSaving, setBulkSaving] = useState(false);
 
   const loadAccounts = useCallback(() => {
     setLoadError(false);
@@ -226,22 +239,43 @@ export function AccountsPanel() {
     }
   }
 
+  /** Courses (with folder) and folders, for the folder-first picker. */
+  async function loadCourseLibrary(): Promise<void> {
+    const [stagesRes, foldersRes] = await Promise.all([
+      fetch('/api/stages'),
+      fetch('/api/folders'),
+    ]);
+    if (!stagesRes.ok) throw new Error('failed');
+    const stagesData: { stages: { id: string; name: string; folderId?: string }[] } =
+      await stagesRes.json();
+    setAllCourses(
+      stagesData.stages.map((s) => ({ id: s.id, name: s.name, folderId: s.folderId ?? null })),
+    );
+    // Folders are a convenience: without them every course shows under "Other".
+    if (foldersRes.ok) {
+      const foldersData: { folders?: PickerFolder[] } = await foldersRes.json();
+      setFolders(
+        (foldersData.folders ?? []).map((f) => ({ id: f.id, name: f.name, order: f.order })),
+      );
+    } else {
+      setFolders([]);
+    }
+  }
+
   async function openCoursesDialog(account: AccountRow) {
     setCoursesFor(account);
     setAllCourses(null);
     setAssignedIds(null);
     setCoursesLoadError(false);
     try {
-      const [stagesRes, assignmentsRes, completionsRes] = await Promise.all([
-        fetch('/api/stages'),
+      const [, assignmentsRes, completionsRes] = await Promise.all([
+        loadCourseLibrary(),
         fetch(`/api/accounts/${account.id}/assignments`),
         fetch(`/api/accounts/${account.id}/completions`),
       ]);
-      if (!stagesRes.ok || !assignmentsRes.ok || !completionsRes.ok) throw new Error('failed');
-      const stagesData: { stages: { id: string; name: string }[] } = await stagesRes.json();
+      if (!assignmentsRes.ok || !completionsRes.ok) throw new Error('failed');
       const assignmentsData: { stageIds: string[] } = await assignmentsRes.json();
       const completionsData: { completions: { stageId: string }[] } = await completionsRes.json();
-      setAllCourses(stagesData.stages.map((s) => ({ id: s.id, name: s.name })));
       setAssignedIds(new Set(assignmentsData.stageIds));
       setCompletedIds(new Set(completionsData.completions.map((c) => c.stageId)));
     } catch {
@@ -249,14 +283,70 @@ export function AccountsPanel() {
     }
   }
 
-  function toggleCourse(stageId: string, checked: boolean) {
-    setAssignedIds((prev) => {
-      const next = new Set(prev ?? []);
-      if (checked) next.add(stageId);
-      else next.delete(stageId);
+  async function openBulkDialog() {
+    setBulkCourses(new Set());
+    setBulkOpen(true);
+    setAllCourses(null);
+    setCoursesLoadError(false);
+    try {
+      await loadCourseLibrary();
+    } catch {
+      setCoursesLoadError(true);
+    }
+  }
+
+  async function handleConfirmBulk() {
+    setBulkSaving(true);
+    try {
+      const res = await fetch('/api/accounts/bulk-assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accountIds: Array.from(selectedLearners),
+          stageIds: Array.from(bulkCourses),
+        }),
+      });
+      if (!res.ok) throw new Error('failed');
+      toast.success(
+        t('settings.accounts.bulkAssignSuccess', {
+          courses: String(bulkCourses.size),
+          learners: String(selectedLearners.size),
+        }),
+      );
+      setBulkConfirm(false);
+      setBulkOpen(false);
+      setSelectedLearners(new Set());
+    } catch {
+      toast.error(t('settings.accounts.bulkAssignError'));
+    } finally {
+      setBulkSaving(false);
+    }
+  }
+
+  const learnerRows = accounts?.filter((a) => a.role === 'learner') ?? [];
+  const activeLearnerIds = learnerRows.filter((a) => !a.revokedAt).map((a) => a.id);
+  const batchLabels = Array.from(
+    new Set(learnerRows.map((a) => a.batchLabel).filter((b): b is string => !!b)),
+  ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const allActiveSelected =
+    activeLearnerIds.length > 0 && activeLearnerIds.every((id) => selectedLearners.has(id));
+
+  function toggleLearnerSelected(id: string, checked: boolean) {
+    setSelectedLearners((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
       return next;
     });
   }
+
+  function selectBatch(label: string) {
+    setSelectedLearners(
+      new Set(learnerRows.filter((a) => !a.revokedAt && a.batchLabel === label).map((a) => a.id)),
+    );
+  }
+
+  const courseGroups = allCourses ? groupCoursesByFolder(allCourses, folders) : [];
 
   async function handleSaveCourses() {
     if (!coursesFor || !assignedIds) return;
@@ -347,11 +437,58 @@ export function AccountsPanel() {
         </Button>
       </div>
 
+      {/* Bulk selection toolbar */}
+      {learnerRows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value="" onValueChange={selectBatch}>
+            <SelectTrigger className="h-8 w-48 text-xs" disabled={batchLabels.length === 0}>
+              <SelectValue placeholder={t('settings.accounts.selectBatchPlaceholder')} />
+            </SelectTrigger>
+            <SelectContent>
+              {batchLabels.map((label) => (
+                <SelectItem key={label} value={label}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {selectedLearners.size > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => setSelectedLearners(new Set())}
+            >
+              {t('settings.accounts.clearSelection')}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            className="ml-auto h-8 gap-1.5"
+            disabled={selectedLearners.size === 0}
+            onClick={() => void openBulkDialog()}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            {t('settings.accounts.bulkAssignButton', { count: String(selectedLearners.size) })}
+          </Button>
+        </div>
+      )}
+
       {/* Accounts table */}
       <div className="rounded-lg border overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-xs text-muted-foreground">
             <tr>
+              <th className="w-8 px-3 py-2">
+                <Checkbox
+                  aria-label={t('settings.accounts.selectAllLearners')}
+                  disabled={activeLearnerIds.length === 0}
+                  checked={allActiveSelected}
+                  onCheckedChange={(checked) =>
+                    setSelectedLearners(checked === true ? new Set(activeLearnerIds) : new Set())
+                  }
+                />
+              </th>
               <th className="text-left font-medium px-3 py-2">
                 {t('settings.accounts.tableName')}
               </th>
@@ -375,27 +512,38 @@ export function AccountsPanel() {
           <tbody>
             {accounts === null && (
               <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">
+                <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
                   …
                 </td>
               </tr>
             )}
             {accounts !== null && accounts.length === 0 && !loadError && (
               <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">
+                <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
                   {t('settings.accounts.emptyState')}
                 </td>
               </tr>
             )}
             {loadError && (
               <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-destructive">
+                <td colSpan={7} className="px-3 py-6 text-center text-destructive">
                   {t('settings.accounts.loadError')}
                 </td>
               </tr>
             )}
             {accounts?.map((account) => (
               <tr key={account.id} className="border-t">
+                <td className="px-3 py-2.5">
+                  {account.role === 'learner' && (
+                    <Checkbox
+                      aria-label={t('settings.accounts.selectLearner', { name: account.name })}
+                      checked={selectedLearners.has(account.id)}
+                      onCheckedChange={(checked) =>
+                        toggleLearnerSelected(account.id, checked === true)
+                      }
+                    />
+                  )}
+                </td>
                 <td className="px-3 py-2.5 font-medium">{account.name}</td>
                 <td className="px-3 py-2.5">
                   <span className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -656,28 +804,12 @@ export function AccountsPanel() {
                   {t('settings.accounts.coursesUnrestrictedNote', { name: coursesFor?.name ?? '' })}
                 </p>
               )}
-              <ScrollArea className="h-72 rounded-lg border">
-                <div className="p-2 space-y-1">
-                  {allCourses.map((course) => (
-                    <label
-                      key={course.id}
-                      className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-muted/50 cursor-pointer"
-                    >
-                      <Checkbox
-                        checked={assignedIds.has(course.id)}
-                        onCheckedChange={(checked) => toggleCourse(course.id, checked === true)}
-                      />
-                      <span className="flex-1 truncate">{course.name}</span>
-                      {completedIds.has(course.id) && (
-                        <Badge variant="secondary" className="gap-1 shrink-0">
-                          <Check className="h-3 w-3" />
-                          {t('settings.accounts.coursesCompletedBadge')}
-                        </Badge>
-                      )}
-                    </label>
-                  ))}
-                </div>
-              </ScrollArea>
+              <CoursePicker
+                groups={courseGroups}
+                selected={assignedIds}
+                onChange={setAssignedIds}
+                completedIds={completedIds}
+              />
             </>
           )}
 
@@ -694,6 +826,64 @@ export function AccountsPanel() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Bulk course assignment */}
+      <Dialog open={bulkOpen} onOpenChange={(open) => !open && setBulkOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {t('settings.accounts.bulkDialogTitle', { count: String(selectedLearners.size) })}
+            </DialogTitle>
+            <DialogDescription>{t('settings.accounts.bulkDialogDescription')}</DialogDescription>
+          </DialogHeader>
+          {allCourses === null && !coursesLoadError && (
+            <p className="py-6 text-center text-sm text-muted-foreground">…</p>
+          )}
+          {coursesLoadError && (
+            <p className="py-6 text-center text-sm text-destructive">
+              {t('settings.accounts.coursesLoadError')}
+            </p>
+          )}
+          {allCourses !== null && allCourses.length === 0 && (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              {t('settings.accounts.coursesEmptyState')}
+            </p>
+          )}
+          {allCourses !== null && allCourses.length > 0 && (
+            <CoursePicker groups={courseGroups} selected={bulkCourses} onChange={setBulkCourses} />
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setBulkOpen(false)}>
+              {t('settings.accounts.cancelButton')}
+            </Button>
+            <Button disabled={bulkCourses.size === 0} onClick={() => setBulkConfirm(true)}>
+              {t('settings.accounts.bulkAssignConfirmButton', { count: String(bulkCourses.size) })}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={bulkConfirm} onOpenChange={(open) => !open && setBulkConfirm(false)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('settings.accounts.bulkConfirmTitle', {
+                courses: String(bulkCourses.size),
+                learners: String(selectedLearners.size),
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('settings.accounts.bulkConfirmDescription')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('settings.accounts.cancelButton')}</AlertDialogCancel>
+            <AlertDialogAction disabled={bulkSaving} onClick={handleConfirmBulk}>
+              {t('settings.accounts.bulkAssignConfirmButton', { count: String(bulkCourses.size) })}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

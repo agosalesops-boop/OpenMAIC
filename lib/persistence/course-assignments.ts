@@ -71,3 +71,27 @@ export async function setAssignedStageIds(
     );
   }
 }
+
+/**
+ * Add courses to several accounts at once, keeping what each already has
+ * (bulk "Add to existing" from the Learners page). Course ids are a snapshot:
+ * a course added to a folder later is NOT assigned automatically.
+ */
+export async function addAssignedStageIds(
+  queryable: Queryable,
+  accountIds: string[],
+  stageIds: string[],
+): Promise<void> {
+  const accounts = Array.from(new Set(accountIds));
+  const stages = Array.from(new Set(stageIds));
+  for (const accountId of accounts) {
+    for (const stageId of stages) {
+      await queryable.query(
+        `INSERT INTO course_assignments (account_id, stage_id)
+         VALUES ($1, $2)
+         ON CONFLICT (account_id, stage_id) DO NOTHING`,
+        [accountId, stageId],
+      );
+    }
+  }
+}

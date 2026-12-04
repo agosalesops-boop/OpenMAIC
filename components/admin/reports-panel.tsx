@@ -3,7 +3,9 @@
 /**
  * Admin reporting dashboard (Batch 4; lives on the /admin page): total courses, then learners grouped
  * by batch with per-learner completion and an expandable per-course
- * checklist. Read-only -- assignments are still changed from Accounts.
+ * checklist with status, active time and first-attempt score. Learners and
+ * batches can be ticked to export only those rows. Read-only -- assignments
+ * are still changed from Accounts.
  */
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
@@ -24,9 +26,11 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { useI18n } from '@/lib/hooks/use-i18n';
 import {
   buildDashboardCsv,
+  filterGroupsBySelection,
   formatDuration,
   groupLearnersByBatch,
   type DashboardSummary,
+  type BatchGroup,
   type LearnerCourseStatus,
   type LearnerReport,
 } from '@/lib/reporting/dashboard';
@@ -44,6 +48,8 @@ export function ReportsPanel() {
   const [loading, setLoading] = useState(false);
   const [showRevoked, setShowRevoked] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  /** Learner ids ticked for export. Empty = export everything visible. */
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
   // Initial load: state is only set in the async callbacks, never
   // synchronously in the effect body (react-hooks/set-state-in-effect).
@@ -77,6 +83,50 @@ export function ReportsPanel() {
   }, [summary, showRevoked]);
 
   const visibleLearnerCount = groups.reduce((n, g) => n + g.memberCount, 0);
+  // Only ticks on learners currently on screen count (e.g. hidden revoked ones don't).
+  const selectedVisible = useMemo(() => {
+    const visibleIds = new Set(groups.flatMap((g) => g.learners.map((l) => l.id)));
+    return new Set([...selected].filter((id) => visibleIds.has(id)));
+  }, [groups, selected]);
+
+  function toggleSelected(ids: string[], checked: boolean) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  function batchCheckState(group: BatchGroup): boolean | 'indeterminate' {
+    const ticked = group.learners.filter((l) => selectedVisible.has(l.id)).length;
+    if (ticked === 0) return false;
+    return ticked === group.learners.length ? true : 'indeterminate';
+  }
+
+  function batchAveragesText(group: BatchGroup): string | null {
+    const parts: string[] = [];
+    if (group.averageTotalSeconds !== null) {
+      parts.push(
+        t('settings.reports.avgTotalTime', {
+          time: formatDuration(group.averageTotalSeconds) ?? '',
+        }),
+      );
+    }
+    if (group.averageDurationSeconds !== null) {
+      parts.push(
+        t('settings.reports.avgDuration', {
+          time: formatDuration(group.averageDurationSeconds) ?? '',
+        }),
+      );
+    }
+    if (group.averageScorePercent !== null) {
+      parts.push(t('settings.reports.avgScore', { percent: String(group.averageScorePercent) }));
+    }
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }
   const revokedCount = summary?.learners.filter((l) => l.revoked).length ?? 0;
 
   function toggleLearner(id: string) {
@@ -119,7 +169,7 @@ export function ReportsPanel() {
 
   function handleExportCsv() {
     if (!summary) return;
-    const csv = buildDashboardCsv(groups, {
+    const csv = buildDashboardCsv(filterGroupsBySelection(groups, selectedVisible), {
       ungrouped: t('settings.reports.ungrouped'),
       active: t('settings.accounts.statusActive'),
       revoked: t('settings.accounts.statusRevoked'),
@@ -197,9 +247,20 @@ export function ReportsPanel() {
               disabled={!summary || visibleLearnerCount === 0}
             >
               <Download className="h-3.5 w-3.5" />
-              {t('settings.reports.exportCsv')}
+              {selectedVisible.size > 0
+                ? t('settings.reports.exportSelected', { count: String(selectedVisible.size) })
+                : t('settings.reports.exportCsv')}
             </Button>
           </div>
+          {selectedVisible.size > 0 && (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+              onClick={() => setSelected(new Set())}
+            >
+              {t('settings.reports.clearSelection')}
+            </button>
+          )}
           {revokedCount > 0 && (
             <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
               <Checkbox
@@ -234,28 +295,45 @@ export function ReportsPanel() {
             defaultOpen
             className="rounded-lg border overflow-hidden"
           >
-            <CollapsibleTrigger className="group flex w-full items-center gap-2 bg-muted/40 px-3 py-2.5 text-left">
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-              <span
-                className={`font-medium ${group.label === null ? 'italic text-muted-foreground' : ''}`}
-              >
-                {group.label ?? t('settings.reports.ungrouped')}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {t('settings.reports.memberCount', { count: String(group.memberCount) })}
-              </span>
-              <span className="ml-auto text-xs text-muted-foreground">
-                {group.averageCompletionPercent === null
-                  ? t('settings.reports.avgNone')
-                  : t('settings.reports.avgAssigned', {
-                      percent: String(group.averageCompletionPercent),
-                    })}
-              </span>
-            </CollapsibleTrigger>
+            <div className="flex items-center bg-muted/40">
+              <div className="pl-3">
+                <Checkbox
+                  aria-label={t('settings.reports.selectBatch')}
+                  className="data-[state=indeterminate]:bg-primary/40"
+                  checked={batchCheckState(group)}
+                  onCheckedChange={(checked) =>
+                    toggleSelected(
+                      group.learners.map((l) => l.id),
+                      checked === true,
+                    )
+                  }
+                />
+              </div>
+              <CollapsibleTrigger className="group flex flex-1 items-center gap-2 px-3 py-2.5 text-left">
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+                <span
+                  className={`font-medium ${group.label === null ? 'italic text-muted-foreground' : ''}`}
+                >
+                  {group.label ?? t('settings.reports.ungrouped')}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {t('settings.reports.memberCount', { count: String(group.memberCount) })}
+                </span>
+                <span className="ml-auto text-xs text-muted-foreground">
+                  {group.averageCompletionPercent === null
+                    ? t('settings.reports.avgNone')
+                    : t('settings.reports.avgAssigned', {
+                        percent: String(group.averageCompletionPercent),
+                      })}
+                  {batchAveragesText(group) && <> · {batchAveragesText(group)}</>}
+                </span>
+              </CollapsibleTrigger>
+            </div>
             <CollapsibleContent>
               <table className="w-full text-sm">
                 <thead className="text-xs text-muted-foreground">
                   <tr className="border-t">
+                    <th className="w-8 px-3 py-2" />
                     <th className="text-left font-medium px-3 py-2">
                       {t('settings.reports.tableLearner')}
                     </th>
@@ -266,6 +344,15 @@ export function ReportsPanel() {
                       {t('settings.reports.tableProgress')}
                     </th>
                     <th className="text-right font-medium px-3 py-2 w-16">%</th>
+                    <th className="text-right font-medium px-3 py-2 whitespace-nowrap">
+                      {t('settings.reports.tableTotalTime')}
+                    </th>
+                    <th className="text-right font-medium px-3 py-2 whitespace-nowrap">
+                      {t('settings.reports.tableAvgDuration')}
+                    </th>
+                    <th className="text-right font-medium px-3 py-2 whitespace-nowrap">
+                      {t('settings.reports.tableAvgScore')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -277,6 +364,17 @@ export function ReportsPanel() {
                           className="border-t cursor-pointer hover:bg-muted/30"
                           onClick={() => toggleLearner(learner.id)}
                         >
+                          <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
+                            <Checkbox
+                              aria-label={t('settings.reports.selectLearner', {
+                                name: learner.name,
+                              })}
+                              checked={selectedVisible.has(learner.id)}
+                              onCheckedChange={(checked) =>
+                                toggleSelected([learner.id], checked === true)
+                              }
+                            />
+                          </td>
                           <td className="px-3 py-2.5">
                             <span className="inline-flex items-center gap-1.5 font-medium">
                               {isOpen ? (
@@ -324,10 +422,21 @@ export function ReportsPanel() {
                               ? '—'
                               : `${learner.completionPercent}%`}
                           </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground whitespace-nowrap">
+                            {formatDuration(learner.totalActiveSeconds) ?? '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground whitespace-nowrap">
+                            {formatDuration(learner.averageDurationSeconds) ?? '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                            {learner.averageScorePercent === null
+                              ? '—'
+                              : `${learner.averageScorePercent}%`}
+                          </td>
                         </tr>
                         {isOpen && (
                           <tr className="bg-muted/20">
-                            <td colSpan={4} className="px-3 py-2">
+                            <td colSpan={8} className="px-3 py-2">
                               {learner.courses.length === 0 ? (
                                 <p className="py-1 pl-5 text-xs text-muted-foreground">
                                   {t('settings.reports.noCoursesInScope')}

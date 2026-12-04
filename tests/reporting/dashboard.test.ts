@@ -4,6 +4,7 @@ import {
   buildDashboardCsv,
   buildDashboardSummary,
   csvCell,
+  filterGroupsBySelection,
   formatDuration,
   groupLearnersByBatch,
   summarizeForStrip,
@@ -166,14 +167,14 @@ describe('CSV export', () => {
     expect(csv.startsWith('﻿')).toBe(true);
     const lines = csv.slice(1).trimEnd().split('\r\n');
     expect(lines[0]).toBe(
-      'Batch,Learner,Account status,Scope,Learner courses,Learner completed,Learner completion %,Course,Status,Duration,Score %,Completed on',
+      'Batch,Learner,Account status,Scope,Learner courses,Learner completed,Learner completion %,Learner total time,Learner avg duration,Learner avg score %,Course,Status,Duration,Score %,Completed on',
     );
-    expect(lines[1]).toBe('Sept A,ANN,Active,Assigned,1,1,100,Intro,Completed,,,2026-09-10');
+    expect(lines[1]).toBe('Sept A,ANN,Active,Assigned,1,1,100,,,,Intro,Completed,,,2026-09-10');
     expect(lines[2]).toBe(
-      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,Intro,Not started,,,',
+      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,,,,Intro,Not started,,,',
     );
     expect(lines[3]).toBe(
-      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,"Pricing, advanced",Not started,,,',
+      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,,,,"Pricing, advanced",Not started,,,',
     );
     expect(lines).toHaveLength(4);
   });
@@ -189,7 +190,7 @@ describe('CSV export', () => {
       .slice(1)
       .trimEnd()
       .split('\r\n');
-    expect(lines[1]).toBe('Ungrouped,SOLO,Active,Unrestricted (whole library),0,0,,,,,,');
+    expect(lines[1]).toBe('Ungrouped,SOLO,Active,Unrestricted (whole library),0,0,,,,,,,,,');
   });
 });
 
@@ -263,12 +264,115 @@ describe('automatic progress in the report', () => {
       .slice(1)
       .trimEnd()
       .split('\r\n');
-    expect(lines[1]).toBe('Nov A,ANN,Active,Assigned,4,2,50,Keno,Completed,42 min,75,2026-11-20');
-    expect(lines[2]).toBe(
-      'Nov A,ANN,Active,Assigned,4,2,50,Old course,Completed (manual),,,2026-11-01',
+    expect(lines[1]).toBe(
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,42 min,75,Keno,Completed,42 min,75,2026-11-20',
     );
-    expect(lines[3]).toBe('Nov A,ANN,Active,Assigned,4,2,50,Pricing,Slide 3 / 8,5 min,,');
-    expect(lines[4]).toBe('Nov A,ANN,Active,Assigned,4,2,50,Soccer,Not started,,,');
+    expect(lines[2]).toBe(
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,42 min,75,Old course,Completed (manual),,,2026-11-01',
+    );
+    expect(lines[3]).toBe(
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,42 min,75,Pricing,Slide 3 / 8,5 min,,',
+    );
+    expect(lines[4]).toBe(
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,42 min,75,Soccer,Not started,,,',
+    );
+  });
+});
+
+describe('learner and batch averages', () => {
+  const summary = buildDashboardSummary({
+    courses: [
+      { id: 'c1', name: 'Keno' },
+      { id: 'c2', name: 'Pricing' },
+      { id: 'c3', name: 'Soccer' },
+    ],
+    learners: [learner('ann', 'Dec A'), learner('bob', 'Dec A'), learner('cat', 'Dec A')],
+    assignments: new Map([
+      ['ann', ['c1', 'c2', 'c3']],
+      ['bob', ['c1', 'c2']],
+      ['cat', ['c1']],
+    ]),
+    completions: new Map([
+      ['ann', done({ c1: '2026-12-01T00:00:00Z', c2: '2026-12-02T00:00:00Z' })],
+      ['bob', done({ c1: '2026-12-01T00:00:00Z' })],
+    ]),
+    progress: new Map([
+      [
+        'ann',
+        new Map([
+          [
+            'c1',
+            {
+              activeSeconds: 1200,
+              slideReached: 9,
+              totalSlides: 9,
+              scorePercent: 80,
+              completedAt: new Date('2026-12-01T00:00:00Z'),
+            },
+          ],
+          [
+            'c2',
+            {
+              activeSeconds: 600,
+              slideReached: 6,
+              totalSlides: 6,
+              scorePercent: 60,
+              completedAt: new Date('2026-12-02T00:00:00Z'),
+            },
+          ],
+          [
+            'c3',
+            {
+              activeSeconds: 300,
+              slideReached: 2,
+              totalSlides: 8,
+              scorePercent: null,
+              completedAt: null,
+            },
+          ],
+        ]),
+      ],
+      [
+        'bob',
+        new Map([
+          [
+            'c1',
+            {
+              activeSeconds: 1800,
+              slideReached: 9,
+              totalSlides: 9,
+              scorePercent: 100,
+              completedAt: new Date('2026-12-01T00:00:00Z'),
+            },
+          ],
+        ]),
+      ],
+    ]),
+  });
+  const byId = Object.fromEntries(summary.learners.map((l) => [l.id, l]));
+
+  it('sums total time and averages completed-course duration and score per learner', () => {
+    expect(byId.ann.totalActiveSeconds).toBe(2100); // includes the in-progress course
+    expect(byId.ann.averageDurationSeconds).toBe(900); // (1200 + 600) / 2, completed only
+    expect(byId.ann.averageScorePercent).toBe(70); // (80 + 60) / 2
+    expect(byId.cat.totalActiveSeconds).toBeNull(); // nothing tracked
+    expect(byId.cat.averageScorePercent).toBeNull();
+  });
+
+  it('averages learners per batch, skipping learners with nothing tracked', () => {
+    const [batch] = groupLearnersByBatch(summary.learners);
+    expect(batch.averageTotalSeconds).toBe(1950); // (2100 + 1800) / 2
+    expect(batch.averageDurationSeconds).toBe(1350); // (900 + 1800) / 2
+    expect(batch.averageScorePercent).toBe(85); // (70 + 100) / 2
+  });
+
+  it('exports only the selected learners, recomputing batch averages', () => {
+    const groups = groupLearnersByBatch(summary.learners);
+    const selected = filterGroupsBySelection(groups, new Set(['bob']));
+    expect(selected).toHaveLength(1);
+    expect(selected[0].learners.map((l) => l.id)).toEqual(['bob']);
+    expect(selected[0].averageScorePercent).toBe(100);
+    expect(filterGroupsBySelection(groups, new Set())).toBe(groups); // empty = everything
   });
 });
 

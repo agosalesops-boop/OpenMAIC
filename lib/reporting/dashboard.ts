@@ -68,6 +68,12 @@ export interface LearnerReport {
   completedCount: number;
   /** 0-100, rounded; null when there is nothing to measure against. */
   completionPercent: number | null;
+  /** Active time summed over every in-scope course; null when nothing was tracked. */
+  totalActiveSeconds: number | null;
+  /** Mean active time per automatically completed course; null when none. */
+  averageDurationSeconds: number | null;
+  /** Mean first-attempt score % over in-scope courses that have a score; null when none. */
+  averageScorePercent: number | null;
   courses: LearnerCourseStatus[];
 }
 
@@ -87,6 +93,12 @@ export interface BatchGroup {
   unrestrictedCount: number;
   /** Mean completion % across assigned-scope learners only; null if none. */
   averageCompletionPercent: number | null;
+  /** Mean of the learners' total active time (learners with tracked time only). */
+  averageTotalSeconds: number | null;
+  /** Mean of the learners' average duration per completed course. */
+  averageDurationSeconds: number | null;
+  /** Mean of the learners' average score %. */
+  averageScorePercent: number | null;
 }
 
 export interface LearnerInput {
@@ -109,6 +121,13 @@ export interface BuildSummaryInput {
   /** accountId -> stage ids whose completion was recorded by hand. */
   manualCompletions?: Map<string, Set<string>>;
   now?: Date;
+}
+
+/** Rounded mean of the non-null values; null when there are none. */
+export function meanOf(values: (number | null)[]): number | null {
+  const present = values.filter((v): v is number => v !== null);
+  if (present.length === 0) return null;
+  return Math.round(present.reduce((sum, v) => sum + v, 0) / present.length);
 }
 
 function percent(done: number, total: number): number | null {
@@ -149,6 +168,7 @@ export function buildLearnerReport(
     };
   });
   const completedCount = statuses.filter((s) => s.completed).length;
+  const tracked = statuses.filter((s) => s.activeSeconds !== null);
 
   return {
     id: learner.id,
@@ -160,6 +180,13 @@ export function buildLearnerReport(
     courseCount: statuses.length,
     completedCount,
     completionPercent: percent(completedCount, statuses.length),
+    totalActiveSeconds:
+      tracked.length === 0 ? null : tracked.reduce((sum, s) => sum + (s.activeSeconds ?? 0), 0),
+    // Manual completions carry no duration/score, so they drop out on their own.
+    averageDurationSeconds: meanOf(
+      statuses.filter((s) => s.status === 'completed').map((s) => s.activeSeconds),
+    ),
+    averageScorePercent: meanOf(statuses.map((s) => s.scorePercent)),
     courses: statuses,
   };
 }
@@ -187,6 +214,20 @@ export function buildDashboardSummary(input: BuildSummaryInput): DashboardSummar
 
 const byName = (a: LearnerReport, b: LearnerReport) =>
   a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+
+/**
+ * Keep only the selected learners (by id), dropping batches left empty.
+ * Batch-level averages are recomputed for what remains. An empty selection
+ * means "everything".
+ */
+export function filterGroupsBySelection(
+  groups: BatchGroup[],
+  selectedIds: ReadonlySet<string>,
+): BatchGroup[] {
+  if (selectedIds.size === 0) return groups;
+  const kept = groups.flatMap((g) => g.learners.filter((l) => selectedIds.has(l.id)));
+  return groupLearnersByBatch(kept);
+}
 
 /**
  * Group learners into batches. Labelled batches come first, newest cohort
@@ -220,6 +261,9 @@ export function groupLearnersByBatch(learners: LearnerReport[]): BatchGroup[] {
               measurable.reduce((sum, m) => sum + (m.completionPercent ?? 0), 0) /
                 measurable.length,
             ),
+      averageTotalSeconds: meanOf(members.map((m) => m.totalActiveSeconds)),
+      averageDurationSeconds: meanOf(members.map((m) => m.averageDurationSeconds)),
+      averageScorePercent: meanOf(members.map((m) => m.averageScorePercent)),
     });
   }
 
@@ -336,6 +380,9 @@ export const CSV_HEADER = [
   'Learner courses',
   'Learner completed',
   'Learner completion %',
+  'Learner total time',
+  'Learner avg duration',
+  'Learner avg score %',
   'Course',
   'Status',
   'Duration',
@@ -364,6 +411,9 @@ export function buildDashboardCsv(
         learner.courseCount,
         learner.completedCount,
         learner.completionPercent,
+        formatDuration(learner.totalActiveSeconds),
+        formatDuration(learner.averageDurationSeconds),
+        learner.averageScorePercent,
       ];
       if (learner.courses.length === 0) {
         lines.push([...base, null, null, null, null, null].map(csvCell).join(','));
