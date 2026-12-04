@@ -965,6 +965,9 @@
     "notReady": "Verfügbar, sobald die Generierung abgeschlossen ist"
   },
   "classroom": {
+    "quizGate": {
+      "locked": null
+    },
     "recentClassrooms": "Zuletzt verwendet",
     "today": "Heute",
     "yesterday": "Gestern",

@@ -965,6 +965,9 @@
     "notReady": "Доступно после завершения генерации"
   },
   "classroom": {
+    "quizGate": {
+      "locked": null
+    },
     "recentClassrooms": "Недавние",
     "today": "Сегодня",
     "yesterday": "Вчера",

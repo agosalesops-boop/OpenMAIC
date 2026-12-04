@@ -965,6 +965,9 @@
     "notReady": "생성이 완료된 후 이용 가능합니다"
   },
   "classroom": {
+    "quizGate": {
+      "locked": null
+    },
     "recentClassrooms": "최근",
     "today": "오늘",
     "yesterday": "어제",

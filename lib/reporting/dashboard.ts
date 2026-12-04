@@ -52,28 +52,41 @@ export interface ReportScene {
 }
 
 /**
- * Score rule (agreed with the training team): while a course is in progress
- * the score covers the quizzes submitted so far. Once the learner has reached
- * the last slide, every quiz still not submitted counts as 0 out of its
- * points. Completed courses have every quiz submitted, so nothing changes there.
+ * Score rule (agreed with the training team): scores are points-based at
+ * every level -- (total points earned / total points available) x 100. A quiz
+ * worth more points counts for more. While a course is in progress the score
+ * covers the quizzes submitted so far; once the learner has reached the last
+ * slide, a quiz still not submitted adds its points with 0 earned (a safety
+ * net -- quizzes are compulsory, so this only affects older progress).
+ *
+ * Returns the course's points, or null when there is nothing to score. When
+ * per-quiz points are unknown (older data), the course % is used as
+ * earned / 100 so it can still be totalled.
  */
-export function scoreWithMissingQuizzes(
+export function courseScorePoints(
   tracked: Pick<
     CourseProgressSummary,
     'scorePercent' | 'quizEarned' | 'quizTotal' | 'submittedQuizIds'
   >,
   scenes: ReportScene[] | undefined,
-): number | null {
-  if (!scenes || tracked.quizEarned === undefined || tracked.quizTotal === undefined) {
-    return tracked.scorePercent;
+  includeMissing: boolean,
+): { earned: number; total: number } | null {
+  if (tracked.quizEarned === undefined || tracked.quizTotal === undefined) {
+    return tracked.scorePercent === null ? null : { earned: tracked.scorePercent, total: 100 };
   }
-  const submitted = new Set(tracked.submittedQuizIds ?? []);
-  const missingPoints = scenes
-    .filter((sc) => sc.type === 'quiz' && !submitted.has(sc.id))
-    .reduce((sum, sc) => sum + (sc.points && sc.points > 0 ? sc.points : 0), 0);
-  const total = tracked.quizTotal + missingPoints;
-  if (total <= 0) return tracked.scorePercent;
-  return Math.round((tracked.quizEarned / total) * 100);
+  let total = tracked.quizTotal;
+  if (includeMissing && scenes) {
+    const submitted = new Set(tracked.submittedQuizIds ?? []);
+    total += scenes
+      .filter((sc) => sc.type === 'quiz' && !submitted.has(sc.id))
+      .reduce((sum, sc) => sum + (sc.points && sc.points > 0 ? sc.points : 0), 0);
+  }
+  return total > 0 ? { earned: tracked.quizEarned, total } : null;
+}
+
+/** Rounded percentage of a points pair; null when there is nothing to score. */
+export function pointsPercent(points: { earned: number; total: number } | null): number | null {
+  return points && points.total > 0 ? Math.round((points.earned / points.total) * 100) : null;
 }
 
 export interface LearnerCourseStatus {
@@ -93,6 +106,9 @@ export interface LearnerCourseStatus {
   activeSeconds: number | null;
   /** First-attempt score 0-100; null when not tracked or no quiz submitted. */
   scorePercent: number | null;
+  /** Points behind scorePercent (earned / available); null when not scored. */
+  scoreEarned: number | null;
+  scoreTotal: number | null;
   /** In progress only: slides not opened yet; null when unknown. */
   missingSlides: number | null;
   /** In progress only: quiz slides not submitted yet; null when unknown. */
@@ -116,7 +132,7 @@ export interface LearnerReport {
   totalActiveSeconds: number | null;
   /** Mean active time per automatically completed course; null when none. */
   averageDurationSeconds: number | null;
-  /** Mean first-attempt score % over in-scope courses that have a score; null when none. */
+  /** By total: points earned across all scored courses / points available, as a %. */
   averageScorePercent: number | null;
   courses: LearnerCourseStatus[];
 }
@@ -202,6 +218,18 @@ export function buildLearnerReport(
     const status: CourseStatus =
       at !== null ? 'completed' : tracked ? 'in_progress' : 'not_started';
     const scenes = courseScenes?.get(course.id);
+    const points =
+      tracked && !manual
+        ? courseScorePoints(
+            tracked,
+            scenes,
+            status === 'in_progress' &&
+              reachedLastSlide({
+                slideReached: tracked.slideReached,
+                totalSlides: scenes?.length ?? tracked.totalSlides,
+              }),
+          )
+        : null;
     let missingSlides: number | null = null;
     let missingQuizzes: number | null = null;
     if (status === 'in_progress' && tracked && scenes && tracked.viewedSceneIds) {
@@ -220,16 +248,9 @@ export function buildLearnerReport(
       slideReached: tracked && !manual ? tracked.slideReached : null,
       totalSlides: tracked && !manual ? (scenes?.length ?? tracked.totalSlides) : null,
       activeSeconds: tracked && !manual ? tracked.activeSeconds : null,
-      scorePercent:
-        tracked && !manual
-          ? status === 'in_progress' &&
-            reachedLastSlide({
-              slideReached: tracked.slideReached,
-              totalSlides: scenes?.length ?? tracked.totalSlides,
-            })
-            ? scoreWithMissingQuizzes(tracked, scenes)
-            : tracked.scorePercent
-          : null,
+      scorePercent: pointsPercent(points),
+      scoreEarned: points?.earned ?? null,
+      scoreTotal: points?.total ?? null,
       missingSlides,
       missingQuizzes,
     };
@@ -253,7 +274,19 @@ export function buildLearnerReport(
     averageDurationSeconds: meanOf(
       statuses.filter((s) => s.status === 'completed').map((s) => s.activeSeconds),
     ),
-    averageScorePercent: meanOf(statuses.map((s) => s.scorePercent)),
+    // By total: all points earned across the learner's courses / all points available.
+    averageScorePercent: pointsPercent(
+      statuses.reduce<{ earned: number; total: number } | null>(
+        (acc, s) =>
+          s.scoreTotal
+            ? {
+                earned: (acc?.earned ?? 0) + (s.scoreEarned ?? 0),
+                total: (acc?.total ?? 0) + s.scoreTotal,
+              }
+            : acc,
+        null,
+      ),
+    ),
     courses: statuses,
   };
 }

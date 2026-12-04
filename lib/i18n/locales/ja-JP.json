@@ -965,6 +965,9 @@
     "notReady": "生成完了後に利用できます"
   },
   "classroom": {
+    "quizGate": {
+      "locked": null
+    },
     "recentClassrooms": "最近の教室",
     "today": "今日",
     "yesterday": "昨日",

@@ -16,6 +16,7 @@ import { createLogger } from '@/lib/logger';
 import { useCanvasStore } from '@/lib/store/canvas';
 import { useSettingsStore } from '@/lib/store/settings';
 import { useAccessRoleStore } from '@/lib/store/access-role';
+import { gateSceneChange } from '@/lib/store/quiz-gate';
 import type { StageManifest } from '@/lib/workbench/stage-freshness';
 import { applyGeneratedAgentsToRegistry } from '@/lib/orchestration/registry/store';
 import { migrateScene } from '@/lib/edit/slide-schema';
@@ -708,7 +709,12 @@ const useStageStoreBase = create<StageState>()((set, get) => ({
     );
   },
 
-  setCurrentSceneId: (sceneId) => {
+  setCurrentSceneId: (requested) => {
+    // Compulsory quizzes: a learner moving past an unsubmitted quiz is taken
+    // to that quiz instead (see lib/store/quiz-gate.ts).
+    const state = get();
+    const sceneId = gateSceneChange(state.stage?.id, state.scenes, state.currentSceneId, requested);
+    if (sceneId === state.currentSceneId) return;
     set({ currentSceneId: sceneId });
     markPendingChanges(get().stage?.id, { kind: 'currentScene' });
   },

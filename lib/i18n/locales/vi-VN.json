@@ -965,6 +965,9 @@
     "notReady": "Có thể dùng sau khi tạo xong"
   },
   "classroom": {
+    "quizGate": {
+      "locked": null
+    },
     "recentClassrooms": "Gần đây",
     "today": "Hôm nay",
     "yesterday": "Hôm qua",

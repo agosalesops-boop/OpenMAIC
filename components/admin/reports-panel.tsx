@@ -458,7 +458,7 @@ export function ReportsPanel() {
                                   <li className="flex items-center gap-2 text-[11px] uppercase tracking-wide text-muted-foreground/80">
                                     <span className="w-3.5 shrink-0" />
                                     <span className="flex-1" />
-                                    <span className="w-40 text-right">
+                                    <span className="w-64 text-right">
                                       {t('settings.reports.columnStatus')}
                                     </span>
                                     <span className="w-20 text-right">
@@ -483,7 +483,7 @@ export function ReportsPanel() {
                                       >
                                         {course.name}
                                       </span>
-                                      <span className="w-40 text-right text-muted-foreground whitespace-nowrap">
+                                      <span className="w-64 shrink-0 text-right text-muted-foreground leading-snug">
                                         {courseStatusLabel(course)}
                                       </span>
                                       <span className="w-20 text-right tabular-nums text-muted-foreground whitespace-nowrap">

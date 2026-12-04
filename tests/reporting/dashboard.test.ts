@@ -479,6 +479,58 @@ describe('what an unfinished course is missing', () => {
   });
 });
 
+describe('points-based scores (total earned / total available)', () => {
+  const tracked = (earned: number, total: number, percent: number) => ({
+    activeSeconds: 600,
+    slideReached: 9,
+    totalSlides: 9,
+    scorePercent: percent,
+    completedAt: new Date('2026-12-01T00:00:00Z'),
+    quizEarned: earned,
+    quizTotal: total,
+  });
+  const summary = buildDashboardSummary({
+    courses: [
+      { id: 'esports', name: 'Esports' },
+      { id: 'keno', name: 'Keno' },
+    ],
+    learners: [learner('ann', 'Dec A'), learner('bob', 'Dec A')],
+    assignments: new Map([
+      ['ann', ['esports', 'keno']],
+      ['bob', ['keno']],
+    ]),
+    completions: new Map([
+      ['ann', done({ esports: '2026-12-01T00:00:00Z', keno: '2026-12-01T00:00:00Z' })],
+      ['bob', done({ keno: '2026-12-01T00:00:00Z' })],
+    ]),
+    progress: new Map([
+      [
+        'ann',
+        new Map([
+          // Quizzes 9/10 + 15/20 + 20/30 = 44/60.
+          ['esports', tracked(44, 60, 73)],
+          ['keno', tracked(18, 20, 90)],
+        ]),
+      ],
+      ['bob', new Map([['keno', tracked(10, 20, 50)]])],
+    ]),
+  });
+  const ann = summary.learners.find((l) => l.id === 'ann')!;
+
+  it('scores a course by its total points', () => {
+    expect(ann.courses.find((c) => c.stageId === 'esports')?.scorePercent).toBe(73); // 44 / 60
+  });
+
+  it('averages a learner by total points across courses', () => {
+    expect(ann.averageScorePercent).toBe(78); // (44 + 18) / (60 + 20) = 62 / 80
+  });
+
+  it('averages a batch as the mean of its learners', () => {
+    const [batch] = groupLearnersByBatch(summary.learners);
+    expect(batch.averageScorePercent).toBe(64); // (78 + 50) / 2
+  });
+});
+
 describe('formatDuration', () => {
   it('formats active seconds for the report', () => {
     expect(formatDuration(null)).toBeNull();

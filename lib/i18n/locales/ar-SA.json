@@ -965,6 +965,9 @@
     "notReady": "متاح بعد اكتمال التوليد"
   },
   "classroom": {
+    "quizGate": {
+      "locked": null
+    },
     "recentClassrooms": "الأخيرة",
     "today": "اليوم",
     "yesterday": "أمس",

@@ -965,6 +965,9 @@
     "notReady": "Available after generation completes"
   },
   "classroom": {
+    "quizGate": {
+      "locked": "Submit the quiz to continue."
+    },
     "completion": {
       "markComplete": "Mark as complete",
       "completed": "Completed"

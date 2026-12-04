@@ -965,6 +965,9 @@
     "notReady": "生成完成后可分享"
   },
   "classroom": {
+    "quizGate": {
+      "locked": null
+    },
     "recentClassrooms": "最近学习",
     "today": "今天",
     "yesterday": "昨天",

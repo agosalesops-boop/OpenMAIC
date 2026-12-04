@@ -965,6 +965,9 @@
     "notReady": "Disponível após a geração ser concluída"
   },
   "classroom": {
+    "quizGate": {
+      "locked": null
+    },
     "recentClassrooms": "Recentes",
     "today": "Hoje",
     "yesterday": "Ontem",

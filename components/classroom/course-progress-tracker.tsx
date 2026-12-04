@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { toast } from 'sonner';
 import { useStageStore } from '@/lib/store/stage';
+import { QUIZ_LOCKED_EVENT, useQuizGateStore } from '@/lib/store/quiz-gate';
+import { useI18n } from '@/lib/hooks/use-i18n';
 import { createLogger } from '@/lib/logger';
 
 const log = createLogger('CourseProgress');
@@ -52,6 +55,8 @@ export async function reportQuizResult(
   earned: number,
   total: number,
 ): Promise<void> {
+  // Unlock navigation straight away: the learner has submitted this quiz.
+  useQuizGateStore.getState().markSubmitted(stageId, sceneId);
   try {
     const res = await fetch(`/api/stages/${encodeURIComponent(stageId)}/progress/quiz`, {
       method: 'POST',
@@ -132,7 +137,36 @@ function tick(state: TrackerState): void {
  * `completed`, which this component re-broadcasts as COURSE_COMPLETED_EVENT.
  */
 export function CourseProgressTracker({ stageId }: { stageId: string }) {
+  const { t } = useI18n();
   const currentSceneId = useStageStore((s) => s.currentSceneId);
+
+  // Compulsory quizzes: load which quizzes this learner already submitted.
+  // Until this resolves the gate stays open (never traps a learner).
+  useEffect(() => {
+    let cancelled = false;
+    useQuizGateStore.getState().reset();
+    fetch(`/api/stages/${encodeURIComponent(stageId)}/progress`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { submittedQuizIds?: string[] } | null) => {
+        if (!cancelled && data && Array.isArray(data.submittedQuizIds)) {
+          useQuizGateStore.getState().setSubmitted(stageId, data.submittedQuizIds);
+        }
+      })
+      .catch((error: unknown) => log.warn('Failed to load submitted quizzes', error));
+    return () => {
+      cancelled = true;
+      useQuizGateStore.getState().reset();
+    };
+  }, [stageId]);
+
+  // Tell the learner why the slide did not change.
+  useEffect(() => {
+    const onLocked = () => {
+      toast.info(t('classroom.quizGate.locked'), { id: 'quiz-locked' });
+    };
+    window.addEventListener(QUIZ_LOCKED_EVENT, onLocked);
+    return () => window.removeEventListener(QUIZ_LOCKED_EVENT, onLocked);
+  }, [t]);
   const stateRef = useRef<TrackerState>({
     pendingMs: 0,
     lastActivity: 0,

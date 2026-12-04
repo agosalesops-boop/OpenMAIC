@@ -9,6 +9,9 @@
  *
  * Responds with { completed, completedAt }. When the last missing scene or
  * quiz arrives, the course is marked complete automatically.
+ *
+ * GET /api/stages/[id]/progress -- { submittedQuizIds } for the calling
+ * account, used to lock navigation past quizzes not yet submitted.
  */
 import type { NextRequest } from 'next/server';
 
@@ -78,4 +81,19 @@ export async function POST(req: NextRequest, { params }: Params) {
     completed: progress.completedAt !== null,
     completedAt: progress.completedAt?.toISOString() ?? null,
   });
+}
+
+export async function GET(req: NextRequest, { params }: Params) {
+  const accountId = req.headers.get('x-account-id');
+  if (!accountId) return apiError('FORBIDDEN', 403, 'Sign-in required');
+
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    return apiError('INTERNAL_ERROR', 503, 'Server persistence not configured');
+  }
+
+  const { id } = await params;
+  const { pool } = await getServerPersistenceProvider(connectionString);
+  const progress = await getCourseProgress(pool, accountId, id);
+  return apiSuccess({ submittedQuizIds: progress ? Object.keys(progress.quizScores) : [] });
 }
