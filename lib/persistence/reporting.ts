@@ -77,6 +77,10 @@ export async function listAllProgress(
       totalSlides: progress.totalSlides,
       scorePercent: scorePercent(progress.quizScores),
       completedAt: progress.completedAt,
+      viewedSceneIds: progress.viewedSceneIds,
+      quizEarned: Object.values(progress.quizScores).reduce((sum, q) => sum + q.earned, 0),
+      quizTotal: Object.values(progress.quizScores).reduce((sum, q) => sum + q.total, 0),
+      submittedQuizIds: Object.keys(progress.quizScores),
     });
     map.set(progress.accountId, inner);
   }

@@ -13,6 +13,7 @@
 import type { NextRequest } from 'next/server';
 
 import { listAccounts } from '@/lib/persistence/accounts';
+import { listScenesForStages } from '@/lib/persistence/course-progress';
 import {
   listAllAssignments,
   listAllCompletions,
@@ -53,6 +54,13 @@ export async function GET(req: NextRequest) {
         listManualCompletions(pool),
       ]);
 
+    // Current scenes per course, so Reports can say exactly what is missing
+    // ("1 quiz not submitted") and reflect slides added after a learner started.
+    const courseScenes = await listScenesForStages(
+      pool,
+      documents.map((d) => d.id),
+    );
+
     const summary = buildDashboardSummary({
       courses: documents.map((d) => ({ id: d.id, name: d.name })),
       learners: accounts.filter((a) => a.role === 'learner'),
@@ -60,6 +68,7 @@ export async function GET(req: NextRequest) {
       completions,
       progress,
       manualCompletions,
+      courseScenes,
     });
 
     return ownerJson({ success: true, ...summary }, 200, responseHeaders);

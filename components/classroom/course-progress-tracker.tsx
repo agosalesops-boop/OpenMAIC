@@ -28,6 +28,23 @@ function notifyCompleted(stageId: string) {
   );
 }
 
+/**
+ * Has the signed-in account submitted this quiz? null when unknown (no
+ * account, network error) -- callers should then leave the quiz as it is.
+ */
+export async function hasSubmittedQuiz(stageId: string, sceneId: string): Promise<boolean | null> {
+  try {
+    const res = await fetch(
+      `/api/stages/${encodeURIComponent(stageId)}/progress/quiz?sceneId=${encodeURIComponent(sceneId)}`,
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { submitted?: boolean };
+    return typeof data.submitted === 'boolean' ? data.submitted : null;
+  } catch {
+    return null;
+  }
+}
+
 /** POST a quiz's result for the signed-in account (first attempt is kept server-side). */
 export async function reportQuizResult(
   stageId: string,

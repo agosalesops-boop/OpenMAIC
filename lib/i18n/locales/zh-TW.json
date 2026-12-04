@@ -1929,6 +1929,8 @@
       "columnScore": null,
       "csvCompleted": null,
       "csvSlide": null,
+      "missingQuizzes": null,
+      "missingSlides": null,
       "exportSelected": null,
       "clearSelection": null,
       "selectBatch": null,

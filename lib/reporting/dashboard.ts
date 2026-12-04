@@ -34,6 +34,46 @@ export interface CourseProgressSummary {
   /** First-attempt quiz score, 0-100; null when no quiz submitted. */
   scorePercent: number | null;
   completedAt: Date | null;
+  /** Scene ids opened so far (to work out what is still missing). */
+  viewedSceneIds?: string[];
+  /** Quiz scene ids this learner has submitted. */
+  submittedQuizIds?: string[];
+  /** First-attempt points earned / available across the submitted quizzes. */
+  quizEarned?: number;
+  quizTotal?: number;
+}
+
+/** A course's current scene, as needed to work out what a learner still lacks. */
+export interface ReportScene {
+  id: string;
+  type: string | null;
+  /** Quiz scenes only: total points available (null/absent when unknown). */
+  points?: number | null;
+}
+
+/**
+ * Score rule (agreed with the training team): while a course is in progress
+ * the score covers the quizzes submitted so far. Once the learner has reached
+ * the last slide, every quiz still not submitted counts as 0 out of its
+ * points. Completed courses have every quiz submitted, so nothing changes there.
+ */
+export function scoreWithMissingQuizzes(
+  tracked: Pick<
+    CourseProgressSummary,
+    'scorePercent' | 'quizEarned' | 'quizTotal' | 'submittedQuizIds'
+  >,
+  scenes: ReportScene[] | undefined,
+): number | null {
+  if (!scenes || tracked.quizEarned === undefined || tracked.quizTotal === undefined) {
+    return tracked.scorePercent;
+  }
+  const submitted = new Set(tracked.submittedQuizIds ?? []);
+  const missingPoints = scenes
+    .filter((sc) => sc.type === 'quiz' && !submitted.has(sc.id))
+    .reduce((sum, sc) => sum + (sc.points && sc.points > 0 ? sc.points : 0), 0);
+  const total = tracked.quizTotal + missingPoints;
+  if (total <= 0) return tracked.scorePercent;
+  return Math.round((tracked.quizEarned / total) * 100);
 }
 
 export interface LearnerCourseStatus {
@@ -53,6 +93,10 @@ export interface LearnerCourseStatus {
   activeSeconds: number | null;
   /** First-attempt score 0-100; null when not tracked or no quiz submitted. */
   scorePercent: number | null;
+  /** In progress only: slides not opened yet; null when unknown. */
+  missingSlides: number | null;
+  /** In progress only: quiz slides not submitted yet; null when unknown. */
+  missingQuizzes: number | null;
 }
 
 export interface LearnerReport {
@@ -120,6 +164,8 @@ export interface BuildSummaryInput {
   progress?: Map<string, Map<string, CourseProgressSummary>>;
   /** accountId -> stage ids whose completion was recorded by hand. */
   manualCompletions?: Map<string, Set<string>>;
+  /** stageId -> the course's current scenes (id + type), in play order. */
+  courseScenes?: Map<string, ReportScene[]>;
   now?: Date;
 }
 
@@ -142,6 +188,7 @@ export function buildLearnerReport(
   completedAt: Map<string, Date> | undefined,
   progress?: Map<string, CourseProgressSummary>,
   manualIds?: Set<string>,
+  courseScenes?: Map<string, ReportScene[]>,
 ): LearnerReport {
   const unrestricted = !assignedIds || assignedIds.length === 0;
   const assignedSet = new Set(assignedIds ?? []);
@@ -154,6 +201,15 @@ export function buildLearnerReport(
     const manual = at !== null && (manualIds?.has(course.id) ?? false) && !tracked?.completedAt;
     const status: CourseStatus =
       at !== null ? 'completed' : tracked ? 'in_progress' : 'not_started';
+    const scenes = courseScenes?.get(course.id);
+    let missingSlides: number | null = null;
+    let missingQuizzes: number | null = null;
+    if (status === 'in_progress' && tracked && scenes && tracked.viewedSceneIds) {
+      const viewed = new Set(tracked.viewedSceneIds);
+      const submitted = new Set(tracked.submittedQuizIds ?? []);
+      missingSlides = scenes.filter((sc) => !viewed.has(sc.id)).length;
+      missingQuizzes = scenes.filter((sc) => sc.type === 'quiz' && !submitted.has(sc.id)).length;
+    }
     return {
       stageId: course.id,
       name: course.name,
@@ -162,9 +218,20 @@ export function buildLearnerReport(
       status,
       manual,
       slideReached: tracked && !manual ? tracked.slideReached : null,
-      totalSlides: tracked && !manual ? tracked.totalSlides : null,
+      totalSlides: tracked && !manual ? (scenes?.length ?? tracked.totalSlides) : null,
       activeSeconds: tracked && !manual ? tracked.activeSeconds : null,
-      scorePercent: tracked && !manual ? tracked.scorePercent : null,
+      scorePercent:
+        tracked && !manual
+          ? status === 'in_progress' &&
+            reachedLastSlide({
+              slideReached: tracked.slideReached,
+              totalSlides: scenes?.length ?? tracked.totalSlides,
+            })
+            ? scoreWithMissingQuizzes(tracked, scenes)
+            : tracked.scorePercent
+          : null,
+      missingSlides,
+      missingQuizzes,
     };
   });
   const completedCount = statuses.filter((s) => s.completed).length;
@@ -207,6 +274,7 @@ export function buildDashboardSummary(input: BuildSummaryInput): DashboardSummar
         input.completions.get(learner.id),
         input.progress?.get(learner.id),
         input.manualCompletions?.get(learner.id),
+        input.courseScenes,
       ),
     ),
   };
@@ -342,6 +410,10 @@ export interface CsvLabels {
   manual: string;
   /** Word before "x / N", e.g. "Slide". */
   slide: string;
+  /** "{n}" is replaced with the count. */
+  missingQuizzes: string;
+  /** "{n}" is replaced with the count. */
+  missingSlides: string;
 }
 
 export const DEFAULT_CSV_LABELS: CsvLabels = {
@@ -355,21 +427,58 @@ export const DEFAULT_CSV_LABELS: CsvLabels = {
   completed: 'Completed',
   manual: '(manual)',
   slide: 'Slide',
+  missingQuizzes: '{n} quiz(zes) not submitted',
+  missingSlides: '{n} slide(s) not viewed',
 };
+
+/** True when the learner's furthest slide is the course's last slide. */
+export function reachedLastSlide(
+  course: Pick<LearnerCourseStatus, 'slideReached' | 'totalSlides'>,
+): boolean {
+  return !!course.slideReached && !!course.totalSlides && course.slideReached >= course.totalSlides;
+}
+
+/** What an in-progress course still lacks, e.g. "1 quiz(zes) not submitted"; '' when nothing/unknown. */
+export function missingText(
+  course: Pick<LearnerCourseStatus, 'missingSlides' | 'missingQuizzes'>,
+  labels: Pick<CsvLabels, 'missingQuizzes' | 'missingSlides'>,
+): string {
+  const parts: string[] = [];
+  if (course.missingQuizzes) {
+    parts.push(labels.missingQuizzes.replace('{n}', String(course.missingQuizzes)));
+  }
+  if (course.missingSlides) {
+    parts.push(labels.missingSlides.replace('{n}', String(course.missingSlides)));
+  }
+  return parts.join(', ');
+}
 
 /** Status text shared by the CSV and (via its labels) the on-screen report. */
 export function courseStatusText(
   course: LearnerCourseStatus,
-  labels: Pick<CsvLabels, 'notStarted' | 'inProgress' | 'completed' | 'manual' | 'slide'>,
+  labels: Pick<
+    CsvLabels,
+    | 'notStarted'
+    | 'inProgress'
+    | 'completed'
+    | 'manual'
+    | 'slide'
+    | 'missingQuizzes'
+    | 'missingSlides'
+  >,
 ): string {
   if (course.status === 'completed') {
     return course.manual ? `${labels.completed} ${labels.manual}` : labels.completed;
   }
   if (course.status === 'not_started') return labels.notStarted;
-  if (course.slideReached && course.totalSlides) {
-    return `${labels.slide} ${course.slideReached} / ${course.totalSlides}`;
-  }
-  return labels.inProgress;
+  const base =
+    course.slideReached && course.totalSlides
+      ? `${labels.slide} ${course.slideReached} / ${course.totalSlides}`
+      : labels.inProgress;
+  // Only explain what is missing once the learner has reached the last slide --
+  // before that, "Slide x / N" already says the course is unfinished.
+  const missing = reachedLastSlide(course) ? missingText(course, labels) : '';
+  return missing ? `${base} · ${missing}` : base;
 }
 
 export const CSV_HEADER = [

@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildDashboardCsv,
   buildDashboardSummary,
+  courseStatusText,
   csvCell,
+  DEFAULT_CSV_LABELS,
   filterGroupsBySelection,
   formatDuration,
   groupLearnersByBatch,
@@ -373,6 +375,107 @@ describe('learner and batch averages', () => {
     expect(selected[0].learners.map((l) => l.id)).toEqual(['bob']);
     expect(selected[0].averageScorePercent).toBe(100);
     expect(filterGroupsBySelection(groups, new Set())).toBe(groups); // empty = everything
+  });
+});
+
+describe('what an unfinished course is missing', () => {
+  const scenes = [
+    { id: 's1', type: 'slide' },
+    { id: 'q1', type: 'quiz' },
+    { id: 's2', type: 'slide' },
+    { id: 'q2', type: 'quiz' },
+  ];
+  const build = (viewed: string[], submitted: string[], slideReached: number) =>
+    buildDashboardSummary({
+      courses: [{ id: 'c1', name: 'Baccarat' }],
+      learners: [learner('emma', 'QA')],
+      assignments: new Map([['emma', ['c1']]]),
+      completions: new Map(),
+      courseScenes: new Map([['c1', scenes]]),
+      progress: new Map([
+        [
+          'emma',
+          new Map([
+            [
+              'c1',
+              {
+                activeSeconds: 600,
+                slideReached,
+                totalSlides: 4,
+                scorePercent: 98,
+                completedAt: null,
+                viewedSceneIds: viewed,
+                submittedQuizIds: submitted,
+              },
+            ],
+          ]),
+        ],
+      ]),
+    }).learners[0].courses[0];
+
+  it('counts quizzes not submitted and slides not viewed', () => {
+    const course = build(['s1', 'q1', 's2', 'q2'], ['q1'], 4);
+    expect(course.missingQuizzes).toBe(1);
+    expect(course.missingSlides).toBe(0);
+  });
+
+  it('explains the gap once the last slide is reached', () => {
+    const course = build(['s1', 'q1', 's2', 'q2'], ['q1'], 4);
+    expect(courseStatusText(course, DEFAULT_CSV_LABELS)).toBe(
+      'Slide 4 / 4 · 1 quiz(zes) not submitted',
+    );
+  });
+
+  it('counts an unsubmitted quiz as 0 once the last slide is reached', () => {
+    const summary = buildDashboardSummary({
+      courses: [{ id: 'c1', name: 'Baccarat' }],
+      learners: [learner('emma', 'QA')],
+      assignments: new Map([['emma', ['c1']]]),
+      completions: new Map(),
+      courseScenes: new Map([
+        [
+          'c1',
+          [
+            { id: 's1', type: 'slide' },
+            { id: 'q1', type: 'quiz', points: 10 },
+            { id: 's2', type: 'slide' },
+            { id: 'q2', type: 'quiz', points: 10 },
+          ],
+        ],
+      ]),
+      progress: new Map([
+        [
+          'emma',
+          new Map([
+            [
+              'c1',
+              {
+                activeSeconds: 600,
+                slideReached: 4,
+                totalSlides: 4,
+                scorePercent: 90,
+                completedAt: null,
+                viewedSceneIds: ['s1', 'q1', 's2', 'q2'],
+                submittedQuizIds: ['q1'],
+                quizEarned: 9,
+                quizTotal: 10,
+              },
+            ],
+          ]),
+        ],
+      ]),
+    });
+    expect(summary.learners[0].courses[0].scorePercent).toBe(45); // 9 / (10 + 10)
+  });
+
+  it('keeps the submitted-only score mid-course', () => {
+    const course = build(['s1', 'q1'], ['q1'], 2);
+    expect(course.scorePercent).toBe(98);
+  });
+
+  it('keeps the plain slide position mid-course', () => {
+    const course = build(['s1', 'q1'], ['q1'], 2);
+    expect(courseStatusText(course, DEFAULT_CSV_LABELS)).toBe('Slide 2 / 4');
   });
 });
 

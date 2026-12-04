@@ -1958,6 +1958,8 @@
       "columnScore": "Score",
       "csvCompleted": "Completed",
       "csvSlide": "Slide",
+      "missingQuizzes": "{{n}} quiz(zes) not submitted",
+      "missingSlides": "{{n}} slide(s) not viewed",
       "exportSelected": "Export selected ({{count}})",
       "clearSelection": "Clear selection",
       "selectBatch": "Select this batch",

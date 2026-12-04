@@ -29,6 +29,8 @@ import {
   filterGroupsBySelection,
   formatDuration,
   groupLearnersByBatch,
+  missingText,
+  reachedLastSlide,
   type DashboardSummary,
   type BatchGroup,
   type LearnerCourseStatus,
@@ -158,13 +160,22 @@ export function ReportsPanel() {
       return course.manual ? `${done} ${t('settings.reports.manualSuffix')}` : done;
     }
     if (course.status === 'not_started') return t('settings.reports.notCompleted');
-    if (course.slideReached && course.totalSlides) {
-      return t('settings.reports.slideProgress', {
-        current: String(course.slideReached),
-        total: String(course.totalSlides),
-      });
-    }
-    return t('settings.reports.inProgress');
+    const base =
+      course.slideReached && course.totalSlides
+        ? t('settings.reports.slideProgress', {
+            current: String(course.slideReached),
+            total: String(course.totalSlides),
+          })
+        : t('settings.reports.inProgress');
+    const missing = reachedLastSlide(course) ? missingText(course, missingLabels()) : '';
+    return missing ? `${base} · ${missing}` : base;
+  }
+
+  function missingLabels() {
+    return {
+      missingQuizzes: t('settings.reports.missingQuizzes', { n: '{n}' }),
+      missingSlides: t('settings.reports.missingSlides', { n: '{n}' }),
+    };
   }
 
   function handleExportCsv() {
@@ -180,6 +191,7 @@ export function ReportsPanel() {
       completed: t('settings.reports.csvCompleted'),
       manual: t('settings.reports.manualSuffix'),
       slide: t('settings.reports.csvSlide'),
+      ...missingLabels(),
     });
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);

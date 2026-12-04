@@ -153,6 +153,45 @@ export async function listStageScenes(
   return result.rows.map((row) => ({ id: row.id, type: row.type ?? null }));
 }
 
+/** Scenes (id + type, in play order) for several courses at once, for reports. */
+export async function listScenesForStages(
+  queryable: Queryable,
+  stageIds: string[],
+): Promise<Map<string, (ProgressScene & { points: number | null })[]>> {
+  const map = new Map<string, (ProgressScene & { points: number | null })[]>();
+  if (stageIds.length === 0) return map;
+  // points = total quiz points (each question's `points`, default 1), used to
+  // count an unsubmitted quiz as 0 out of its points in Reports.
+  const result = await queryable.query<
+    { stage_id: string; id: string; type: string | null; points: string | number | null } & Record<
+      string,
+      unknown
+    >
+  >(
+    `SELECT stage_id, id, data->>'type' AS type,
+       CASE WHEN data->>'type' = 'quiz' THEN (
+         SELECT coalesce(sum(CASE WHEN jsonb_typeof(q->'points') = 'number'
+                                  THEN (q->>'points')::numeric ELSE 1 END), 0)
+         FROM jsonb_array_elements(
+           CASE WHEN jsonb_typeof(data->'content'->'questions') = 'array'
+                THEN data->'content'->'questions' ELSE '[]'::jsonb END) AS q
+       ) END AS points
+     FROM document_scenes
+     WHERE stage_id = ANY($1::text[]) ORDER BY stage_id, scene_order, id`,
+    [stageIds],
+  );
+  for (const row of result.rows) {
+    const list = map.get(row.stage_id) ?? [];
+    list.push({
+      id: row.id,
+      type: row.type ?? null,
+      points: row.points === null ? null : Number(row.points),
+    });
+    map.set(row.stage_id, list);
+  }
+  return map;
+}
+
 /**
  * Add active time and (optionally) mark a scene as viewed. Active time stops
  * counting once the course is completed, so "Duration" means time to finish.

@@ -21,7 +21,8 @@ import { createLogger } from '@/lib/logger';
 const log = createLogger('QuizView');
 import type { QuizQuestion } from '@/lib/types/stage';
 import { SpeechButton } from '@/components/audio/speech-button';
-import { reportQuizResult } from '@/components/classroom/course-progress-tracker';
+import { hasSubmittedQuiz, reportQuizResult } from '@/components/classroom/course-progress-tracker';
+import { useAccessRoleStore } from '@/lib/store/access-role';
 import { gradeChoiceQuestions, isShortAnswer, type QuestionResult } from '@/lib/quiz/grading';
 import { renderQuizMathText } from '@/lib/quiz/math-text';
 import { writeDraftRecovery } from '@/lib/quiz/persistence';
@@ -714,6 +715,10 @@ export function QuizView({ questions, sceneId, stageId }: QuizViewProps) {
     onError: (error) => log.warn('Failed to persist quiz runtime:', error),
   });
   const runtimeWriter = runtimeWriterRef.current;
+  // Quiz attempts are stored per team, not per learner, so a learner can open
+  // a quiz that shows someone else's finished answers. Each scene gets at most
+  // one automatic fresh start per view, which also rules out a reset loop.
+  const freshStartedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     return () => {
@@ -726,9 +731,28 @@ export function QuizView({ questions, sceneId, stageId }: QuizViewProps) {
     setRuntimeGate({ status: 'loading' });
     setRetrying(false);
     void loadQuizAttemptState({ stageId, sceneId })
-      .then(({ attemptId: nextAttemptId, state }) => {
+      .then(async ({ attemptId: nextAttemptId, state }) => {
         if (cancelled) return;
         const next = quizViewStateFromAttempt(state);
+        const freshKey = `${stageId}:${sceneId}`;
+        if (
+          next.phase === 'reviewing' &&
+          useAccessRoleStore.getState().role === 'learner' &&
+          !freshStartedRef.current.has(freshKey) &&
+          (await hasSubmittedQuiz(stageId, sceneId)) === false
+        ) {
+          // This learner never submitted it: start a clean attempt so they can.
+          freshStartedRef.current.add(freshKey);
+          if (cancelled) return;
+          try {
+            await persistQuizRetry({ stageId, sceneId, attemptId: nextAttemptId }, runtimeWriter);
+          } catch (error) {
+            if (!(error instanceof QuizRetryProgressedError)) throw error;
+          }
+          if (!cancelled) setHydrationVersion((version) => version + 1);
+          return;
+        }
+        if (cancelled) return;
         setPhase(next.phase);
         setAnswers(next.answers);
         setResults(next.results);
