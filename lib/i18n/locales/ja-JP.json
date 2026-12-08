@@ -15,7 +15,12 @@
     "learnerCannotCreate": "コースの作成はこのアカウントの管理者に限定されています",
     "learnerWelcomeName": null,
     "learnerWelcome": null,
-    "learnerWelcomeHint": null
+    "learnerWelcomeHint": null,
+    "courseCompleted": null,
+    "courseInProgress": null,
+    "courseInProgressSlide": null,
+    "courseNotStarted": null,
+    "courseQuizzesToSubmit": null
   },
   "toolbar": {
     "pdfParser": "パーサー",
@@ -708,6 +713,9 @@
     "submitAnswers": "回答を提出",
     "aiGrading": "AIが採点中...",
     "aiGradingWait": "回答を分析しています。お待ちください",
+    "checkingAnswers": null,
+    "checkingAnswersWait": null,
+    "checkingAnswersMixedWait": null,
     "quizReport": "クイズレポート",
     "retry": "やり直す"
   },

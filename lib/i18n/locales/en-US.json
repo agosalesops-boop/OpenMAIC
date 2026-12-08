@@ -15,7 +15,12 @@
     "learnerCannotCreate": "Course creation is limited to admins on this account",
     "learnerWelcomeName": "Hi, {{name}} 👋",
     "learnerWelcome": "Welcome 👋",
-    "learnerWelcomeHint": "Here are your courses — pick one below to start learning."
+    "learnerWelcomeHint": "Here are your courses — pick one below to start learning.",
+    "courseCompleted": "Completed",
+    "courseInProgress": "In progress",
+    "courseInProgressSlide": "In progress: slide {{slide}} of {{total}}",
+    "courseNotStarted": "Not started",
+    "courseQuizzesToSubmit": "Quizzes to submit: {{count}}"
   },
   "toolbar": {
     "pdfParser": "Parser",
@@ -708,6 +713,9 @@
     "submitAnswers": "Submit Answers",
     "aiGrading": "AI is grading...",
     "aiGradingWait": "Please wait, analyzing your answers",
+    "checkingAnswers": "Checking your answers\u2026",
+    "checkingAnswersWait": "This only takes a moment",
+    "checkingAnswersMixedWait": "AI is marking your written answers",
     "quizReport": "Quiz Report",
     "retry": "Retry"
   },

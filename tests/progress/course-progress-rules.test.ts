@@ -5,6 +5,7 @@ import {
   clampActiveSeconds,
   furthestSlide,
   isCourseComplete,
+  learnerCourseStatus,
   parseQuizScore,
   scorePercent,
   type ProgressScene,
@@ -59,5 +60,44 @@ describe('input validation', () => {
     expect(parseQuizScore(5, 4)).toBeNull();
     expect(parseQuizScore(1, 0)).toBeNull();
     expect(parseQuizScore('1', 4)).toBeNull();
+  });
+});
+
+describe('learnerCourseStatus', () => {
+  const course: ProgressScene[] = [
+    { id: 's1', type: 'slide' },
+    { id: 'q1', type: 'quiz' },
+    { id: 's2', type: 'slide' },
+    { id: 'q2', type: 'quiz' },
+  ];
+  const score = { earned: 1, total: 1, submittedAt: '2026-12-08T00:00:00Z' };
+
+  it('is not started without progress', () => {
+    expect(learnerCourseStatus(course, null)).toEqual({
+      state: 'not_started',
+      slide: 0,
+      totalSlides: 4,
+      quizzesToSubmit: 0,
+    });
+  });
+
+  it('shows the furthest slide and only quizzes already passed without submitting', () => {
+    expect(
+      learnerCourseStatus(course, {
+        viewedSceneIds: ['s1', 'q1', 's2'],
+        quizScores: {},
+        completed: false,
+      }),
+    ).toEqual({ state: 'in_progress', slide: 3, totalSlides: 4, quizzesToSubmit: 1 });
+  });
+
+  it('is completed when the course is marked complete', () => {
+    expect(
+      learnerCourseStatus(course, {
+        viewedSceneIds: [],
+        quizScores: { q1: score },
+        completed: true,
+      }).state,
+    ).toBe('completed');
   });
 });

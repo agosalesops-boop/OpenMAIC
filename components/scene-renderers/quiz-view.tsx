@@ -23,7 +23,12 @@ import type { QuizQuestion } from '@/lib/types/stage';
 import { SpeechButton } from '@/components/audio/speech-button';
 import { hasSubmittedQuiz, reportQuizResult } from '@/components/classroom/course-progress-tracker';
 import { useAccessRoleStore } from '@/lib/store/access-role';
-import { gradeChoiceQuestions, isShortAnswer, type QuestionResult } from '@/lib/quiz/grading';
+import {
+  gradeChoiceQuestions,
+  gradingMessageKind,
+  isShortAnswer,
+  type QuestionResult,
+} from '@/lib/quiz/grading';
 import { renderQuizMathText } from '@/lib/quiz/math-text';
 import { writeDraftRecovery } from '@/lib/quiz/persistence';
 import {
@@ -776,6 +781,9 @@ export function QuizView({ questions, sceneId, stageId }: QuizViewProps) {
     [questions],
   );
 
+  // Only mention AI on the waiting screen when AI really marks something.
+  const gradingKind = useMemo(() => gradingMessageKind(questions), [questions]);
+
   const allAnswered = useMemo(() => {
     return questions.every((q) => {
       const a = answers[q.id];
@@ -1048,9 +1056,15 @@ export function QuizView({ questions, sceneId, stageId }: QuizViewProps) {
             </motion.div>
             <div className="text-center">
               <p className="text-base font-semibold text-gray-700 dark:text-gray-200">
-                {t('quiz.aiGrading')}
+                {gradingKind === 'ai' ? t('quiz.aiGrading') : t('quiz.checkingAnswers')}
               </p>
-              <p className="text-sm text-gray-400 mt-1">{t('quiz.aiGradingWait')}</p>
+              <p className="text-sm text-gray-400 mt-1">
+                {gradingKind === 'ai'
+                  ? t('quiz.aiGradingWait')
+                  : gradingKind === 'mixed'
+                    ? t('quiz.checkingAnswersMixedWait')
+                    : t('quiz.checkingAnswersWait')}
+              </p>
             </div>
             <div className="flex gap-1 mt-2">
               {[0, 1, 2].map((i) => (

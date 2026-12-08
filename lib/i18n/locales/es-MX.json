@@ -15,7 +15,12 @@
     "learnerCannotCreate": "La creación de cursos está limitada a los administradores de esta cuenta",
     "learnerWelcomeName": null,
     "learnerWelcome": null,
-    "learnerWelcomeHint": null
+    "learnerWelcomeHint": null,
+    "courseCompleted": null,
+    "courseInProgress": null,
+    "courseInProgressSlide": null,
+    "courseNotStarted": null,
+    "courseQuizzesToSubmit": null
   },
   "toolbar": {
     "pdfParser": "Analizador",
@@ -708,6 +713,9 @@
     "submitAnswers": "Enviar respuestas",
     "aiGrading": "La IA está calificando...",
     "aiGradingWait": "Espera un momento, analizando tus respuestas",
+    "checkingAnswers": null,
+    "checkingAnswersWait": null,
+    "checkingAnswersMixedWait": null,
     "quizReport": "Reporte del cuestionario",
     "retry": "Reintentar"
   },

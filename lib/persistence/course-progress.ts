@@ -138,6 +138,18 @@ export async function getCourseProgress(
   return row ? rowToCourseProgress(row) : null;
 }
 
+/** Every course this account has progress on. */
+export async function listProgressForAccount(
+  queryable: Queryable,
+  accountId: string,
+): Promise<CourseProgress[]> {
+  const result = await queryable.query<CourseProgressRow>(
+    `SELECT ${PROGRESS_COLUMNS} FROM course_progress WHERE account_id = $1`,
+    [accountId],
+  );
+  return result.rows.map(rowToCourseProgress);
+}
+
 /** The course's scenes in play order, with their type. */
 export async function listStageScenes(
   queryable: Queryable,

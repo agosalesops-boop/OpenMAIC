@@ -30,6 +30,19 @@ export function isShortAnswer(q: QuizQuestion): boolean {
   return q.type === 'short_answer';
 }
 
+/**
+ * Which waiting message to show after Submit on one quiz slide:
+ * 'choice' = answer key only (no AI), 'mixed' = AI marks only the written
+ * answers, 'ai' = every question is a written answer marked by AI.
+ */
+export type GradingMessageKind = 'choice' | 'mixed' | 'ai';
+
+export function gradingMessageKind(questions: QuizQuestion[]): GradingMessageKind {
+  const written = questions.filter(isShortAnswer).length;
+  if (written === 0) return 'choice';
+  return written === questions.length ? 'ai' : 'mixed';
+}
+
 /** Grade choice questions locally. Returns results only for non-short-answer questions. */
 export function gradeChoiceQuestions(
   questions: QuizQuestion[],

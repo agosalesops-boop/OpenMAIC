@@ -15,7 +15,12 @@
     "learnerCannotCreate": "Chỉ quản trị viên của tài khoản này mới có thể tạo khóa học",
     "learnerWelcomeName": null,
     "learnerWelcome": null,
-    "learnerWelcomeHint": null
+    "learnerWelcomeHint": null,
+    "courseCompleted": null,
+    "courseInProgress": null,
+    "courseInProgressSlide": null,
+    "courseNotStarted": null,
+    "courseQuizzesToSubmit": null
   },
   "toolbar": {
     "pdfParser": "Bộ đọc PDF",
@@ -708,6 +713,9 @@
     "submitAnswers": "Nộp bài",
     "aiGrading": "AI đang chấm…",
     "aiGradingWait": "Vui lòng đợi, đang phân tích câu trả lời của bạn",
+    "checkingAnswers": null,
+    "checkingAnswersWait": null,
+    "checkingAnswersMixedWait": null,
     "quizReport": "Báo cáo kết quả",
     "retry": "Làm lại"
   },

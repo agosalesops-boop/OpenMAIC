@@ -15,7 +15,12 @@
     "learnerCannotCreate": "إنشاء الدورات مقتصر على المسؤولين في هذا الحساب",
     "learnerWelcomeName": null,
     "learnerWelcome": null,
-    "learnerWelcomeHint": null
+    "learnerWelcomeHint": null,
+    "courseCompleted": null,
+    "courseInProgress": null,
+    "courseInProgressSlide": null,
+    "courseNotStarted": null,
+    "courseQuizzesToSubmit": null
   },
   "toolbar": {
     "pdfParser": "محلل PDF",
@@ -708,6 +713,9 @@
     "submitAnswers": "إرسال الإجابات",
     "aiGrading": "الذكاء الاصطناعي يصحح...",
     "aiGradingWait": "يرجى الانتظار، جارٍ تحليل إجاباتك",
+    "checkingAnswers": null,
+    "checkingAnswersWait": null,
+    "checkingAnswersMixedWait": null,
     "quizReport": "تقرير الاختبار",
     "retry": "إعادة المحاولة"
   },

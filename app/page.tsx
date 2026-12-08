@@ -21,6 +21,7 @@ import {
   Moon,
   Monitor,
   ChevronUp,
+  CircleCheck,
   Upload,
   Sparkles,
   Atom,
@@ -57,6 +58,7 @@ import type {
 } from '@/lib/types/generation';
 import { useSettingsStore } from '@/lib/store/settings';
 import { useIsLearner, useAccessRoleStore } from '@/lib/store/access-role';
+import type { LearnerCourseStatus } from '@/lib/progress/course-progress-rules';
 import { hasUsableLLMProvider } from '@/lib/store/settings-validation';
 import { useUserProfileStore, AVATAR_OPTIONS } from '@/lib/store/user-profile';
 import {
@@ -252,6 +254,12 @@ function HomePage() {
   // set that cannot change under it.
   const [preparingGenerate, setPreparingGenerate] = useState(false);
   const [classrooms, setClassrooms] = useState<StageListItem[]>([]);
+  // Learner's own course status for the card labels; null until loaded (or
+  // when it can't load -- the cards then simply show no label).
+  const [learnerProgress, setLearnerProgress] = useState<Record<
+    string,
+    LearnerCourseStatus
+  > | null>(null);
   const [thumbnails, setThumbnails] = useState<Record<string, Slide>>({});
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -368,6 +376,23 @@ function HomePage() {
     triggerFileSelect: triggerPptxFileSelect,
     handleFileChange: handlePptxFileChange,
   } = useImportPptx();
+
+  useEffect(() => {
+    if (!isLearner) {
+      setLearnerProgress(null);
+      return;
+    }
+    let cancelled = false;
+    fetch('/api/progress/mine')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { courses?: Record<string, LearnerCourseStatus> } | null) => {
+        if (!cancelled && data?.courses) setLearnerProgress(data.courses);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isLearner]);
 
   useEffect(() => {
     // Clear stale media store to prevent cross-course thumbnail contamination.
@@ -1385,6 +1410,16 @@ function HomePage() {
                               slide={thumbnails[classroom.id]}
                               formatDate={formatDate}
                               isLearner={isLearner}
+                              learnerStatus={
+                                isLearner && learnerProgress
+                                  ? (learnerProgress[classroom.id] ?? {
+                                      state: 'not_started',
+                                      slide: 0,
+                                      totalSlides: classroom.sceneCount,
+                                      quizzesToSubmit: 0,
+                                    })
+                                  : undefined
+                              }
                               onDelete={handleDelete}
                               onRename={handleRename}
                               confirmingDelete={pendingDeleteId === classroom.id}
@@ -1732,6 +1767,7 @@ function ClassroomCard({
   slide,
   formatDate,
   isLearner,
+  learnerStatus,
   overlay,
   onDelete,
   onRename,
@@ -1748,6 +1784,8 @@ function ClassroomCard({
       admin-only write/delete enforcement in lib/persistence/document-access.ts.
       Hiding the controls here is a UI nicety on top of that real boundary. */
   isLearner?: boolean;
+  /** The learner's own progress on this course (learners only). */
+  learnerStatus?: LearnerCourseStatus;
   /** Extra absolutely-positioned layers over the thumbnail (move menu, badges). */
   overlay?: React.ReactNode;
   onDelete: (id: string, e: React.MouseEvent) => void;
@@ -1990,7 +2028,38 @@ function ClassroomCard({
           </Tooltip>
         )}
       </div>
+      {learnerStatus && <LearnerStatusLabel status={learnerStatus} />}
     </div>
+  );
+}
+
+/** "Completed" / "In progress: slide 7 of 14" / "Not started" under a learner's course card. */
+function LearnerStatusLabel({ status }: { status: LearnerCourseStatus }) {
+  const { t } = useI18n();
+  if (status.state === 'completed') {
+    return (
+      <p className="mt-1 px-1 flex items-center gap-1 text-[12px] font-medium text-emerald-600 dark:text-emerald-400">
+        <CircleCheck className="size-3.5" />
+        {t('home.courseCompleted')}
+      </p>
+    );
+  }
+  if (status.state === 'in_progress') {
+    return (
+      <p className="mt-1 px-1 text-[12px] font-medium text-amber-600 dark:text-amber-400">
+        {status.slide > 0
+          ? t('home.courseInProgressSlide', {
+              slide: String(status.slide),
+              total: String(status.totalSlides),
+            })
+          : t('home.courseInProgress')}
+        {status.quizzesToSubmit > 0 &&
+          ` · ${t('home.courseQuizzesToSubmit', { count: String(status.quizzesToSubmit) })}`}
+      </p>
+    );
+  }
+  return (
+    <p className="mt-1 px-1 text-[12px] text-muted-foreground">{t('home.courseNotStarted')}</p>
   );
 }
 

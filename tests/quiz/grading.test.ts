@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { gradeChoiceQuestions, isShortAnswer } from '@/lib/quiz/grading';
+import { gradeChoiceQuestions, gradingMessageKind, isShortAnswer } from '@/lib/quiz/grading';
 import type { QuizQuestion } from '@/lib/types/stage';
 
 function q(overrides: Partial<QuizQuestion>): QuizQuestion {
@@ -67,5 +67,19 @@ describe('isShortAnswer', () => {
 
   it('returns false for a regular choice question', () => {
     expect(isShortAnswer(q({}))).toBe(false);
+  });
+});
+
+describe('gradingMessageKind', () => {
+  it('is choice when no question is a written answer', () => {
+    expect(gradingMessageKind([q({}), q({ id: 'q2', type: 'multiple' })])).toBe('choice');
+  });
+
+  it('is mixed when choice and written questions share a slide', () => {
+    expect(gradingMessageKind([q({}), q({ id: 'q2', type: 'short_answer' })])).toBe('mixed');
+  });
+
+  it('is ai when every question is a written answer', () => {
+    expect(gradingMessageKind([q({ type: 'short_answer' })])).toBe('ai');
   });
 });

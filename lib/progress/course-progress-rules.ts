@@ -60,6 +60,42 @@ export function furthestSlide(scenes: ProgressScene[], viewedSceneIds: readonly 
   return furthest;
 }
 
+/** What a learner sees on a course card in their own library. */
+export type LearnerCourseState = 'not_started' | 'in_progress' | 'completed';
+
+export interface LearnerCourseStatus {
+  state: LearnerCourseState;
+  /** 1-based furthest slide reached (0 when none of the current slides were opened). */
+  slide: number;
+  totalSlides: number;
+  /** Quizzes the learner has already passed by without submitting. */
+  quizzesToSubmit: number;
+}
+
+/**
+ * A learner's own status for one course, from the same data as Reports:
+ * completed (automatically or by an admin), in progress, or not started.
+ */
+export function learnerCourseStatus(
+  scenes: ProgressScene[],
+  progress: {
+    viewedSceneIds: readonly string[];
+    quizScores: Record<string, QuizScore>;
+    completed: boolean;
+  } | null,
+): LearnerCourseStatus {
+  const totalSlides = scenes.length;
+  if (progress?.completed) {
+    return { state: 'completed', slide: totalSlides, totalSlides, quizzesToSubmit: 0 };
+  }
+  if (!progress) return { state: 'not_started', slide: 0, totalSlides, quizzesToSubmit: 0 };
+  const slide = furthestSlide(scenes, progress.viewedSceneIds);
+  const quizzesToSubmit = scenes
+    .slice(0, slide)
+    .filter((scene) => isQuizScene(scene) && !(scene.id in progress.quizScores)).length;
+  return { state: 'in_progress', slide, totalSlides, quizzesToSubmit };
+}
+
 /**
  * First-attempt score as a 0-100 percentage: points earned across every
  * submitted quiz divided by those quizzes' total points. null when no quiz
