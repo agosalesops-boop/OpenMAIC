@@ -304,17 +304,32 @@ function HomePage() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [themeOpen]);
 
-  const loadClassrooms = async (isRetry = false) => {
+  // Preview pictures load in the background after the course list shows; a
+  // newer load wins over an older one that finishes late.
+  const thumbnailLoadSeq = useRef(0);
+  const loadThumbnails = async (stageIds: string[]) => {
+    const seq = ++thumbnailLoadSeq.current;
+    try {
+      const slides = stageIds.length > 0 ? await getFirstSlideByStages(stageIds) : {};
+      if (seq === thumbnailLoadSeq.current) replaceThumbnails(slides);
+    } catch (err) {
+      log.error('Failed to load course previews:', err);
+    }
+  };
+
+  // Whether the course list has loaded successfully at least once.
+  const libraryLoadedRef = useRef(false);
+  // The first load started when the page opened (see the login reload below).
+  const initialLoadRef = useRef<Promise<unknown> | null>(null);
+
+  const loadClassrooms = async (isRetry = false): Promise<void> => {
     try {
       const list = await listStages();
       setClassrooms(list);
-      // Load first slide thumbnails
-      if (list.length > 0) {
-        const slides = await getFirstSlideByStages(list.map((c) => c.id));
-        replaceThumbnails(slides);
-      } else {
-        replaceThumbnails({});
-      }
+      libraryLoadedRef.current = true;
+      // Don't hold the course list back for the previews (each preview
+      // downloads its whole course).
+      void loadThumbnails(list.map((c) => c.id));
     } catch (err) {
       // Server-backed persistence resolves an async learner key and rides on
       // the access-code cookie; right after login (or on a slow first paint)
@@ -327,7 +342,12 @@ function HomePage() {
         return loadClassrooms(true);
       }
       log.error('Failed to load classrooms:', err);
-      toast.error('Persistence is unavailable. Saved classrooms could not be loaded.');
+      // Before login the list request is refused (401); the list is loaded
+      // again once the login completes, so don't show an error behind the
+      // login box.
+      if (!(err instanceof Error && err.message.includes('HTTP 401'))) {
+        toast.error('Persistence is unavailable. Saved classrooms could not be loaded.');
+      }
     }
   };
 
@@ -404,13 +424,36 @@ function HomePage() {
     // Read sessionStorage on the client only (avoids SSR hydration mismatch).
     // Both reads resolve before flipping `hydrated`, so the hero layout does
     // not thrash as each lands independently.
-    void Promise.all([loadClassrooms(), loadFolders()]).finally(() => setHydrated(true));
+    const initialLoad = Promise.all([loadClassrooms(), loadFolders()]).finally(() =>
+      setHydrated(true),
+    );
+    initialLoadRef.current = initialLoad;
 
     return () => {
       revokeThumbnailSlideMediaUrls(thumbnailsRef.current);
       thumbnailsRef.current = {};
     };
   }, []);
+
+  // The page loads the course list as soon as it opens -- behind the login box
+  // on a fresh visit, before the access cookie exists, so that load fails.
+  // Once the login completes, load the list again (only if it hasn't loaded
+  // yet, so an already-logged-in visit doesn't download everything twice).
+  const previousRoleRef = useRef(sessionRole);
+  useEffect(() => {
+    const previousRole = previousRoleRef.current;
+    previousRoleRef.current = sessionRole;
+    if (!sessionRole || previousRole === sessionRole) return;
+    let cancelled = false;
+    void (async () => {
+      await initialLoadRef.current?.catch(() => {});
+      if (cancelled || libraryLoadedRef.current) return;
+      await Promise.all([loadClassrooms(), loadFolders()]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionRole]);
 
   const handleDelete = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
