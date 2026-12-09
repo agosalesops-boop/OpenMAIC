@@ -10,7 +10,7 @@
  * Responds with { completed, completedAt }. When the last missing scene or
  * quiz arrives, the course is marked complete automatically.
  *
- * GET /api/stages/[id]/progress -- { submittedQuizIds, completed } for the
+ * GET /api/stages/[id]/progress -- { submittedQuizIds, viewedSceneIds, completed } for the
  * calling account, used to lock navigation past quizzes not yet submitted
  * (no lock once the course is completed, automatically or by an admin).
  */
@@ -101,6 +101,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     progress?.completedAt != null || (await getCompletion(pool, accountId, id)) !== null;
   return apiSuccess({
     submittedQuizIds: progress ? Object.keys(progress.quizScores) : [],
+    viewedSceneIds: progress?.viewedSceneIds ?? [],
     completed,
   });
 }

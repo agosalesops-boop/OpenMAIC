@@ -974,7 +974,8 @@
   },
   "classroom": {
     "quizGate": {
-      "locked": null
+      "locked": null,
+      "notReached": null
     },
     "recentClassrooms": "Gần đây",
     "today": "Hôm nay",

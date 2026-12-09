@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   PanelLeftClose,
+  Check,
+  Lock,
   PieChart,
   Cpu,
   MousePointer2,
@@ -21,6 +23,8 @@ import { useI18n } from '@/lib/hooks/use-i18n';
 import { useNearViewport } from '@/lib/hooks/use-near-viewport';
 import type { SceneType, SlideContent, InteractiveContent } from '@/lib/types/stage';
 import { PENDING_SCENE_ID } from '@/lib/store/stage';
+import { useAccessRoleStore } from '@/lib/store/access-role';
+import { sceneAccessList, useQuizGateStore, type SceneAccess } from '@/lib/store/quiz-gate';
 
 interface SceneSidebarProps {
   readonly collapsed: boolean;
@@ -46,6 +50,14 @@ export function SceneSidebar({
   const { scenes, currentSceneId, setCurrentSceneId, generatingOutlines, generationStatus } =
     useStageStore();
   const failedOutlines = useStageStore.use.failedOutlines();
+  // Learners: which slides are done (tick), open, or not reached yet (lock).
+  const isLearner = useAccessRoleStore((s) => s.role === 'learner');
+  const gate = useQuizGateStore();
+  const stageId = useStageStore((s) => s.stage?.id);
+  const sceneAccess = useMemo<SceneAccess[] | null>(() => {
+    if (!isLearner || !stageId || gate.stageId !== stageId) return null;
+    return sceneAccessList(scenes, currentSceneId, gate);
+  }, [isLearner, stageId, gate, scenes, currentSceneId]);
   const viewportSize = useCanvasStore.use.viewportSize();
   const viewportRatio = useCanvasStore.use.viewportRatio();
 
@@ -148,6 +160,8 @@ export function SceneSidebar({
         >
           {scenes.map((scene, index) => {
             const isActive = currentSceneId === scene.id;
+            const access = sceneAccess?.[index];
+            const isLocked = access === 'locked' && !isActive;
             const Icon = getSceneTypeIcon(scene.type);
             const isSlide = scene.type === 'slide';
             const isInteractive = scene.type === 'interactive';
@@ -165,8 +179,10 @@ export function SceneSidebar({
                     setCurrentSceneId(scene.id);
                   }
                 }}
+                aria-disabled={isLocked || undefined}
                 className={cn(
-                  'group relative rounded-lg transition-all duration-200 cursor-pointer flex flex-col gap-1 p-1.5',
+                  'group relative rounded-lg transition-all duration-200 flex flex-col gap-1 p-1.5',
+                  isLocked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
                   isActive
                     ? 'bg-purple-50 dark:bg-purple-900/20 ring-1 ring-purple-200 dark:ring-purple-700'
                     : 'hover:bg-gray-50/80 dark:hover:bg-gray-800/50',
@@ -197,6 +213,10 @@ export function SceneSidebar({
                       {scene.title}
                     </span>
                   </div>
+                  {access === 'done' && (
+                    <Check className="w-3.5 h-3.5 shrink-0 text-emerald-500" aria-hidden />
+                  )}
+                  {isLocked && <Lock className="w-3 h-3 shrink-0 text-gray-400" aria-hidden />}
                 </div>
 
                 {/* Thumbnail */}

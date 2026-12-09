@@ -959,7 +959,8 @@
   },
   "classroom": {
     "quizGate": {
-      "locked": null
+      "locked": null,
+      "notReached": null
     },
     "recentClassrooms": "近期教室",
     "today": "今天",

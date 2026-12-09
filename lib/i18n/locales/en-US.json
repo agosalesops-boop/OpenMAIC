@@ -974,7 +974,8 @@
   },
   "classroom": {
     "quizGate": {
-      "locked": "Submit the quiz to continue."
+      "locked": "Submit the quiz to continue.",
+      "notReached": "Finish the earlier slides first."
     },
     "completion": {
       "markComplete": "Mark as complete",

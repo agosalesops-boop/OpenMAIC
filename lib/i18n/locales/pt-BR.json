@@ -974,7 +974,8 @@
   },
   "classroom": {
     "quizGate": {
-      "locked": null
+      "locked": null,
+      "notReached": null
     },
     "recentClassrooms": "Recentes",
     "today": "Hoje",

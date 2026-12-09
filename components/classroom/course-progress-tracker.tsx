@@ -3,7 +3,9 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useStageStore } from '@/lib/store/stage';
-import { QUIZ_LOCKED_EVENT, useQuizGateStore } from '@/lib/store/quiz-gate';
+import { QUIZ_LOCKED_EVENT, SCENE_LOCKED_EVENT, useQuizGateStore } from '@/lib/store/quiz-gate';
+import { useAccessRoleStore } from '@/lib/store/access-role';
+import { useSettingsStore } from '@/lib/store/settings';
 import { useI18n } from '@/lib/hooks/use-i18n';
 import { createLogger } from '@/lib/logger';
 
@@ -149,13 +151,25 @@ export function CourseProgressTracker({ stageId }: { stageId: string }) {
     useQuizGateStore.getState().reset();
     fetch(`/api/stages/${encodeURIComponent(stageId)}/progress`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { submittedQuizIds?: string[]; completed?: boolean } | null) => {
-        if (!cancelled && data && Array.isArray(data.submittedQuizIds)) {
-          useQuizGateStore
-            .getState()
-            .setSubmitted(stageId, data.submittedQuizIds, data.completed === true);
-        }
-      })
+      .then(
+        (
+          data: {
+            submittedQuizIds?: string[];
+            viewedSceneIds?: string[];
+            completed?: boolean;
+          } | null,
+        ) => {
+          if (!cancelled && data && Array.isArray(data.submittedQuizIds)) {
+            const viewed = Array.isArray(data.viewedSceneIds) ? [...data.viewedSceneIds] : [];
+            // The scene already on screen counts as reached.
+            const onScreen = useStageStore.getState().currentSceneId;
+            if (onScreen) viewed.push(onScreen);
+            useQuizGateStore
+              .getState()
+              .setSubmitted(stageId, data.submittedQuizIds, data.completed === true, viewed);
+          }
+        },
+      )
       .catch((error: unknown) => log.warn('Failed to load submitted quizzes', error));
     return () => {
       cancelled = true;
@@ -168,9 +182,24 @@ export function CourseProgressTracker({ stageId }: { stageId: string }) {
     const onLocked = () => {
       toast.info(t('classroom.quizGate.locked'), { id: 'quiz-locked' });
     };
+    const onSceneLocked = () => {
+      toast.info(t('classroom.quizGate.notReached'), { id: 'quiz-locked' });
+    };
     window.addEventListener(QUIZ_LOCKED_EVENT, onLocked);
-    return () => window.removeEventListener(QUIZ_LOCKED_EVENT, onLocked);
+    window.addEventListener(SCENE_LOCKED_EVENT, onSceneLocked);
+    return () => {
+      window.removeEventListener(QUIZ_LOCKED_EVENT, onLocked);
+      window.removeEventListener(SCENE_LOCKED_EVENT, onSceneLocked);
+    };
   }, [t]);
+
+  // Learners see the slide list open when they enter a course, so they can
+  // see their progress and jump back to any slide they've done. They can
+  // still collapse it.
+  const isLearner = useAccessRoleStore((s) => s.role === 'learner');
+  useEffect(() => {
+    if (isLearner) useSettingsStore.getState().setSidebarCollapsed(false);
+  }, [isLearner, stageId]);
   const stateRef = useRef<TrackerState>({
     pendingMs: 0,
     lastActivity: 0,
@@ -224,6 +253,7 @@ export function CourseProgressTracker({ stageId }: { stageId: string }) {
   // Report each scene as soon as it is on screen.
   useEffect(() => {
     if (!currentSceneId) return;
+    useQuizGateStore.getState().markViewed(stageId, currentSceneId);
     const state = stateRef.current;
     tick(state);
     state.lastActivity = Date.now();
