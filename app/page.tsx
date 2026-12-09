@@ -576,10 +576,17 @@ function HomePage() {
   // a folder shows only its members; the root shows unfiled courses (folder
   // tiles are rendered separately above them).
   const visibleClassrooms = useMemo(() => {
-    if (isSearching) return filteredClassrooms;
-    if (currentFolderId) return filteredClassrooms.filter((c) => c.folderId === currentFolderId);
-    return filteredClassrooms.filter(
-      (c) => c.folderId === undefined || !folderNameById.has(c.folderId),
+    const shown = isSearching
+      ? filteredClassrooms
+      : currentFolderId
+        ? filteredClassrooms.filter((c) => c.folderId === currentFolderId)
+        : filteredClassrooms.filter(
+            (c) => c.folderId === undefined || !folderNameById.has(c.folderId),
+          );
+    // Course order = name with numbers in order (Sportsbook 1, 2, ... 10), so
+    // editing a course doesn't move it to the top.
+    return [...shown].sort((a, b) =>
+      (a.name ?? '').localeCompare(b.name ?? '', undefined, { numeric: true, sensitivity: 'base' }),
     );
   }, [filteredClassrooms, isSearching, currentFolderId, folderNameById]);
   const currentFolderClassrooms = useMemo(

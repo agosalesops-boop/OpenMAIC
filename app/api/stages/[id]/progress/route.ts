@@ -10,8 +10,9 @@
  * Responds with { completed, completedAt }. When the last missing scene or
  * quiz arrives, the course is marked complete automatically.
  *
- * GET /api/stages/[id]/progress -- { submittedQuizIds } for the calling
- * account, used to lock navigation past quizzes not yet submitted.
+ * GET /api/stages/[id]/progress -- { submittedQuizIds, completed } for the
+ * calling account, used to lock navigation past quizzes not yet submitted
+ * (no lock once the course is completed, automatically or by an admin).
  */
 import type { NextRequest } from 'next/server';
 
@@ -22,6 +23,7 @@ import {
   recordActivity,
   syncProgressWithScenes,
 } from '@/lib/persistence/course-progress';
+import { getCompletion } from '@/lib/persistence/completions';
 import { getServerPersistenceProvider } from '@/lib/persistence/server-provider';
 import { clampActiveSeconds } from '@/lib/progress/course-progress-rules';
 
@@ -95,5 +97,10 @@ export async function GET(req: NextRequest, { params }: Params) {
   const { id } = await params;
   const { pool } = await getServerPersistenceProvider(connectionString);
   const progress = await getCourseProgress(pool, accountId, id);
-  return apiSuccess({ submittedQuizIds: progress ? Object.keys(progress.quizScores) : [] });
+  const completed =
+    progress?.completedAt != null || (await getCompletion(pool, accountId, id)) !== null;
+  return apiSuccess({
+    submittedQuizIds: progress ? Object.keys(progress.quizScores) : [],
+    completed,
+  });
 }

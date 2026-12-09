@@ -3,6 +3,8 @@
 /**
  * Compulsory quizzes: a learner cannot move forward past a quiz slide they
  * have not submitted (any score unlocks it). Going back is always allowed.
+ * Once the course is completed (automatically or marked by an admin) there is
+ * no lock at all, so a learner re-opening it can jump to any slide.
  * Admins are never gated. While the learner's submitted list is still
  * loading (or failed to load), nothing is blocked -- the gate fails open so a
  * network hiccup never traps a learner.
@@ -21,15 +23,20 @@ interface QuizGateState {
   stageId: string | null;
   /** null = not loaded yet: do not block. */
   submitted: ReadonlySet<string> | null;
-  setSubmitted: (stageId: string, sceneIds: string[]) => void;
+  /** The learner has completed this course: nothing is locked. */
+  completed: boolean;
+  setSubmitted: (stageId: string, sceneIds: string[], completed?: boolean) => void;
   markSubmitted: (stageId: string, sceneId: string) => void;
+  markCompleted: (stageId: string) => void;
   reset: () => void;
 }
 
 export const useQuizGateStore = create<QuizGateState>((set, get) => ({
   stageId: null,
   submitted: null,
-  setSubmitted: (stageId, sceneIds) => set({ stageId, submitted: new Set(sceneIds) }),
+  completed: false,
+  setSubmitted: (stageId, sceneIds, completed = false) =>
+    set({ stageId, submitted: new Set(sceneIds), completed }),
   markSubmitted: (stageId, sceneId) => {
     const state = get();
     if (state.stageId !== stageId || state.submitted === null) return;
@@ -37,7 +44,10 @@ export const useQuizGateStore = create<QuizGateState>((set, get) => ({
     next.add(sceneId);
     set({ submitted: next });
   },
-  reset: () => set({ stageId: null, submitted: null }),
+  markCompleted: (stageId) => {
+    if (get().stageId === stageId) set({ completed: true });
+  },
+  reset: () => set({ stageId: null, submitted: null, completed: false }),
 }));
 
 /**
@@ -77,8 +87,8 @@ export function gateSceneChange(
 ): string | null {
   if (!targetId || !stageId) return targetId;
   if (useAccessRoleStore.getState().role !== 'learner') return targetId;
-  const { stageId: gateStage, submitted } = useQuizGateStore.getState();
-  if (gateStage !== stageId || submitted === null) return targetId;
+  const { stageId: gateStage, submitted, completed } = useQuizGateStore.getState();
+  if (gateStage !== stageId || submitted === null || completed) return targetId;
   const blocking = findBlockingQuiz(scenes, currentId, targetId, submitted);
   if (!blocking) return targetId;
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(QUIZ_LOCKED_EVENT));

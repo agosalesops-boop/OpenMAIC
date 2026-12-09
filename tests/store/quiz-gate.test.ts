@@ -57,3 +57,24 @@ describe('gateSceneChange', () => {
     expect(gateSceneChange('c1', scenes, 'q1', 's3')).toBe('s3');
   });
 });
+
+describe('completed course', () => {
+  afterEach(() => {
+    useQuizGateStore.getState().reset();
+    useAccessRoleStore.getState().setSession({ role: null });
+  });
+
+  it('lets a learner jump anywhere once the course is completed', () => {
+    useAccessRoleStore.getState().setSession({ role: 'learner' });
+    useQuizGateStore.getState().setSubmitted('stage-1', [], true);
+    expect(gateSceneChange('stage-1', scenes, 's1', 's3')).toBe('s3');
+  });
+
+  it('unlocks as soon as the course is marked completed', () => {
+    useAccessRoleStore.getState().setSession({ role: 'learner' });
+    useQuizGateStore.getState().setSubmitted('stage-1', []);
+    expect(gateSceneChange('stage-1', scenes, 's1', 's3')).toBe('q1');
+    useQuizGateStore.getState().markCompleted('stage-1');
+    expect(gateSceneChange('stage-1', scenes, 's1', 's3')).toBe('s3');
+  });
+});

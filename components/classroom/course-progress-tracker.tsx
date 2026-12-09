@@ -26,6 +26,8 @@ const IDLE_AFTER_MS = 5 * 60_000;
 const ACTIVITY_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'];
 
 function notifyCompleted(stageId: string) {
+  // A completed course has no quiz lock (learner can jump to any slide).
+  useQuizGateStore.getState().markCompleted(stageId);
   window.dispatchEvent(
     new CustomEvent<CourseCompletedDetail>(COURSE_COMPLETED_EVENT, { detail: { stageId } }),
   );
@@ -147,9 +149,11 @@ export function CourseProgressTracker({ stageId }: { stageId: string }) {
     useQuizGateStore.getState().reset();
     fetch(`/api/stages/${encodeURIComponent(stageId)}/progress`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { submittedQuizIds?: string[] } | null) => {
+      .then((data: { submittedQuizIds?: string[]; completed?: boolean } | null) => {
         if (!cancelled && data && Array.isArray(data.submittedQuizIds)) {
-          useQuizGateStore.getState().setSubmitted(stageId, data.submittedQuizIds);
+          useQuizGateStore
+            .getState()
+            .setSubmitted(stageId, data.submittedQuizIds, data.completed === true);
         }
       })
       .catch((error: unknown) => log.warn('Failed to load submitted quizzes', error));
