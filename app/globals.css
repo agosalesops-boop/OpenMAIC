@@ -576,3 +576,23 @@ body[data-maic-editor='true'] .editable-element-text li,
     -webkit-text-fill-color: var(--muted-foreground);
   }
 }
+
+/* Slide list in the classroom: a thin, visible scroll bar so learners can see
+   there are more slides below (the original design hid it). */
+.scene-list-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(156 163 175 / 0.6) transparent;
+}
+.scene-list-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+.scene-list-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scene-list-scrollbar::-webkit-scrollbar-thumb {
+  background: rgb(156 163 175 / 0.6);
+  border-radius: 9999px;
+}
+.scene-list-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgb(107 114 128 / 0.8);
+}

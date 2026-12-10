@@ -156,7 +156,7 @@ export function SceneSidebar({
         {/* Scenes List */}
         <div
           data-testid="scene-list"
-          className="flex-1 overflow-y-auto overflow-x-hidden p-2 space-y-2 scrollbar-hide pt-1"
+          className="flex-1 overflow-y-auto overflow-x-hidden p-2 space-y-2 scene-list-scrollbar pt-1"
         >
           {scenes.map((scene, index) => {
             const isActive = currentSceneId === scene.id;

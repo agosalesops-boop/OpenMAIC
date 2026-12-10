@@ -193,13 +193,13 @@ export function CourseProgressTracker({ stageId }: { stageId: string }) {
     };
   }, [t]);
 
-  // Learners see the slide list open when they enter a course, so they can
-  // see their progress and jump back to any slide they've done. They can
-  // still collapse it.
-  const isLearner = useAccessRoleStore((s) => s.role === 'learner');
+  // Learners and admins see the slide list open when they enter a course, so
+  // they can jump between slides (learners also see their progress). They
+  // can still collapse it.
+  const signedIn = useAccessRoleStore((s) => s.role !== null);
   useEffect(() => {
-    if (isLearner) useSettingsStore.getState().setSidebarCollapsed(false);
-  }, [isLearner, stageId]);
+    if (signedIn) useSettingsStore.getState().setSidebarCollapsed(false);
+  }, [signedIn, stageId]);
   const stateRef = useRef<TrackerState>({
     pendingMs: 0,
     lastActivity: 0,
