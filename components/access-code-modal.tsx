@@ -17,9 +17,11 @@ export function AccessCodeModal({ open, onSuccess }: AccessCodeModalProps) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
-  const [bootstrap, setBootstrap] = useState<{ role: AccessRole; name?: string | null; code: string } | null>(
-    null,
-  );
+  const [bootstrap, setBootstrap] = useState<{
+    role: AccessRole;
+    name?: string | null;
+    code: string;
+  } | null>(null);
   const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -189,7 +191,7 @@ export function AccessCodeModal({ open, onSuccess }: AccessCodeModalProps) {
                     animate={{ opacity: 1 }}
                     transition={{ delay: 0.25, duration: 0.4 }}
                   >
-                    OpenMAIC
+                    IVA Training Academy
                   </motion.p>
 
                   {/* Form */}

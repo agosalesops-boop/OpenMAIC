@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_BRAND } from '@/lib/brand/brand-config';
 
 describe('DEFAULT_BRAND (single-brand build)', () => {
-  it('uses the original product identity for full chrome', () => {
-    expect(DEFAULT_BRAND.productName).toBe('OpenMAIC');
-    expect(DEFAULT_BRAND.shortName).toBe('OpenMAIC');
+  it('uses the platform name for full chrome', () => {
+    expect(DEFAULT_BRAND.productName).toBe('IVA Training Academy');
+    expect(DEFAULT_BRAND.shortName).toBe('IVA Training Academy');
     expect(DEFAULT_BRAND.markSrc).toBe('/openmaic-mark.png');
     expect(DEFAULT_BRAND.themeColor).toBe('#722ed1');
   });
