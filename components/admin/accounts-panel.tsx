@@ -50,6 +50,17 @@ import {
   type PickerFolder,
 } from '@/lib/accounts/course-tree';
 import { CoursePicker } from '@/components/admin/course-picker';
+import {
+  ALL_BATCHES,
+  LEARNERS_PER_PAGE,
+  LearnerFilterBar,
+  ListPager,
+  matchesLearnerFilter,
+  pageCount,
+} from '@/components/admin/list-filters';
+
+/** Longest display name accepted when renaming (matches the server). */
+const ACCOUNT_NAME_MAX_LENGTH = 100;
 
 interface AccountRow {
   id: string;
@@ -87,6 +98,10 @@ export function AccountsPanel() {
 
   const [batchFor, setBatchFor] = useState<AccountRow | null>(null);
   const [batchDraft, setBatchDraft] = useState('');
+  const [nameDraft, setNameDraft] = useState('');
+  const [nameQuery, setNameQuery] = useState('');
+  const [batchFilter, setBatchFilter] = useState(ALL_BATCHES);
+  const [page, setPage] = useState(0);
   const [savingBatch, setSavingBatch] = useState(false);
 
   const [coursesFor, setCoursesFor] = useState<AccountRow | null>(null);
@@ -215,17 +230,30 @@ export function AccountsPanel() {
   function openBatchDialog(account: AccountRow) {
     setBatchFor(account);
     setBatchDraft(account.batchLabel ?? '');
+    setNameDraft(account.name);
   }
 
   async function handleSaveBatch(clear = false) {
     if (!batchFor) return;
+    const name = nameDraft.trim();
+    if (!name) {
+      toast.error(t('settings.accounts.nameRequired'));
+      return;
+    }
     setSavingBatch(true);
     try {
       const res = await fetch(`/api/accounts/${batchFor.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ batchLabel: clear ? null : batchDraft.trim() || null }),
+        body: JSON.stringify({
+          ...(name !== batchFor.name ? { name } : {}),
+          batchLabel: clear ? null : batchDraft.trim() || null,
+        }),
       });
+      if (res.status === 409) {
+        toast.error(t('settings.accounts.nameTaken', { name }));
+        return;
+      }
       if (!res.ok) throw new Error('failed');
       const data: { account: AccountRow } = await res.json();
       setAccounts(
@@ -324,10 +352,23 @@ export function AccountsPanel() {
   }
 
   const learnerRows = accounts?.filter((a) => a.role === 'learner') ?? [];
-  const activeLearnerIds = learnerRows.filter((a) => !a.revokedAt).map((a) => a.id);
+  // Name search + batch filter, then 20 rows per page.
+  const filteredAccounts = (accounts ?? []).filter((a) =>
+    matchesLearnerFilter(a, nameQuery, batchFilter),
+  );
+  const currentPage = Math.min(page, pageCount(filteredAccounts.length) - 1);
+  const pagedAccounts = filteredAccounts.slice(
+    currentPage * LEARNERS_PER_PAGE,
+    (currentPage + 1) * LEARNERS_PER_PAGE,
+  );
+  // "Select all" covers the learners that match the filter (all pages).
+  const activeLearnerIds = filteredAccounts
+    .filter((a) => a.role === 'learner' && !a.revokedAt)
+    .map((a) => a.id);
   const batchLabels = Array.from(
     new Set(learnerRows.map((a) => a.batchLabel).filter((b): b is string => !!b)),
   ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const hasUnlabelled = (accounts ?? []).some((a) => !a.batchLabel);
   const allActiveSelected =
     activeLearnerIds.length > 0 && activeLearnerIds.every((id) => selectedLearners.has(id));
 
@@ -437,6 +478,27 @@ export function AccountsPanel() {
         </Button>
       </div>
 
+      {/* Name search + batch filter + pages */}
+      {(accounts?.length ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <LearnerFilterBar
+            nameQuery={nameQuery}
+            onNameQueryChange={(value) => {
+              setNameQuery(value);
+              setPage(0);
+            }}
+            batch={batchFilter}
+            onBatchChange={(value) => {
+              setBatchFilter(value);
+              setPage(0);
+            }}
+            batchLabels={batchLabels}
+            hasUnlabelled={hasUnlabelled}
+          />
+          <ListPager page={currentPage} total={filteredAccounts.length} onPageChange={setPage} />
+        </div>
+      )}
+
       {/* Bulk selection toolbar */}
       {learnerRows.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
@@ -531,7 +593,14 @@ export function AccountsPanel() {
                 </td>
               </tr>
             )}
-            {accounts?.map((account) => (
+            {accounts !== null && accounts.length > 0 && filteredAccounts.length === 0 && (
+              <tr>
+                <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
+                  {t('common.noMatches')}
+                </td>
+              </tr>
+            )}
+            {pagedAccounts.map((account) => (
               <tr key={account.id} className="border-t">
                 <td className="px-3 py-2.5">
                   {account.role === 'learner' && (
@@ -544,7 +613,17 @@ export function AccountsPanel() {
                     />
                   )}
                 </td>
-                <td className="px-3 py-2.5 font-medium">{account.name}</td>
+                <td className="px-3 py-2.5 font-medium">
+                  <button
+                    type="button"
+                    className="group inline-flex items-center gap-1.5 rounded px-1 -mx-1 text-left hover:bg-muted/60"
+                    onClick={() => openBatchDialog(account)}
+                    title={t('settings.accounts.editTitle', { name: account.name })}
+                  >
+                    {account.name}
+                    <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100" />
+                  </button>
+                </td>
                 <td className="px-3 py-2.5">
                   <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                     {account.role === 'admin' ? (
@@ -683,10 +762,27 @@ export function AccountsPanel() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {t('settings.accounts.batchEditTitle', { name: batchFor?.name ?? '' })}
+              {t('settings.accounts.editTitle', { name: batchFor?.name ?? '' })}
             </DialogTitle>
             <DialogDescription>{t('settings.accounts.batchEditDescription')}</DialogDescription>
           </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="edit-account-name" className="text-xs">
+              {t('settings.accounts.nameLabel')}
+            </Label>
+            <Input
+              id="edit-account-name"
+              value={nameDraft}
+              maxLength={ACCOUNT_NAME_MAX_LENGTH}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleSaveBatch();
+                }
+              }}
+            />
+          </div>
           <div className="space-y-1.5">
             <Label htmlFor="edit-account-batch" className="text-xs">
               {t('settings.accounts.batchLabel')}

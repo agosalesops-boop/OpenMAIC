@@ -11,6 +11,7 @@
  * one in the per-learner "Courses" dialog exactly.
  */
 import type { NextRequest } from 'next/server';
+import type { DocumentFolderStore } from '@openmaic/storage';
 
 import { listAccounts } from '@/lib/persistence/accounts';
 import { listScenesForStages } from '@/lib/persistence/course-progress';
@@ -56,13 +57,28 @@ export async function GET(req: NextRequest) {
 
     // Current scenes per course, so Reports can say exactly what is missing
     // ("1 quiz not submitted") and reflect slides added after a learner started.
+    // Folder names, so Reports group each learner's courses by folder (e.g.
+    // "Day 1", "Day 2"). Folders are a convenience: if they can't be read,
+    // every course just shows under "Other".
+    const folderNames = new Map<string, string>();
+    try {
+      const folders = await (store as unknown as DocumentFolderStore).listFolders();
+      for (const folder of folders) folderNames.set(folder.id, folder.name);
+    } catch {
+      // keep going without folders
+    }
+
     const courseScenes = await listScenesForStages(
       pool,
       documents.map((d) => d.id),
     );
 
     const summary = buildDashboardSummary({
-      courses: documents.map((d) => ({ id: d.id, name: d.name })),
+      courses: documents.map((d) => ({
+        id: d.id,
+        name: d.name,
+        folderName: (d.folderId && folderNames.get(d.folderId)) || null,
+      })),
       learners: accounts.filter((a) => a.role === 'learner'),
       assignments,
       completions,

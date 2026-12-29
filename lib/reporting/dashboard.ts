@@ -21,12 +21,16 @@ export type LearnerScope = 'assigned' | 'unrestricted';
 export interface ReportCourse {
   id: string;
   name: string;
+  /** The library folder the course sits in (e.g. "Day 2"); null/absent = none. */
+  folderName?: string | null;
 }
 
 export type CourseStatus = 'not_started' | 'in_progress' | 'completed';
 
 /** Automatic progress for one learner on one course (from course_progress). */
 export interface CourseProgressSummary {
+  /** When the learner first opened the course. */
+  startedAt?: Date;
   activeSeconds: number;
   /** 1-based furthest scene opened. */
   slideReached: number;
@@ -92,6 +96,10 @@ export function pointsPercent(points: { earned: number; total: number } | null):
 export interface LearnerCourseStatus {
   stageId: string;
   name: string;
+  /** Library folder (e.g. "Day 2"); null when the course is in no folder. */
+  folderName: string | null;
+  /** ISO timestamp of when the learner first opened the course; null when never. */
+  startedAt: string | null;
   completed: boolean;
   /** ISO timestamp, null when not completed. */
   completedAt: string | null;
@@ -130,8 +138,6 @@ export interface LearnerReport {
   completionPercent: number | null;
   /** Active time summed over every in-scope course; null when nothing was tracked. */
   totalActiveSeconds: number | null;
-  /** Mean active time per automatically completed course; null when none. */
-  averageDurationSeconds: number | null;
   /** By total: points earned across all scored courses / points available, as a %. */
   averageScorePercent: number | null;
   courses: LearnerCourseStatus[];
@@ -155,8 +161,6 @@ export interface BatchGroup {
   averageCompletionPercent: number | null;
   /** Mean of the learners' total active time (learners with tracked time only). */
   averageTotalSeconds: number | null;
-  /** Mean of the learners' average duration per completed course. */
-  averageDurationSeconds: number | null;
   /** Mean of the learners' average score %. */
   averageScorePercent: number | null;
 }
@@ -241,6 +245,8 @@ export function buildLearnerReport(
     return {
       stageId: course.id,
       name: course.name,
+      folderName: course.folderName ?? null,
+      startedAt: tracked?.startedAt ? tracked.startedAt.toISOString() : null,
       completed: at !== null,
       completedAt: at ? at.toISOString() : null,
       status,
@@ -270,10 +276,6 @@ export function buildLearnerReport(
     completionPercent: percent(completedCount, statuses.length),
     totalActiveSeconds:
       tracked.length === 0 ? null : tracked.reduce((sum, s) => sum + (s.activeSeconds ?? 0), 0),
-    // Manual completions carry no duration/score, so they drop out on their own.
-    averageDurationSeconds: meanOf(
-      statuses.filter((s) => s.status === 'completed').map((s) => s.activeSeconds),
-    ),
     // By total: all points earned across the learner's courses / all points available.
     averageScorePercent: pointsPercent(
       statuses.reduce<{ earned: number; total: number } | null>(
@@ -291,10 +293,105 @@ export function buildLearnerReport(
   };
 }
 
+const byText = (a: string, b: string) =>
+  a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+
+/**
+ * Report order: by folder name with numbers in order ("Day 1", "Day 2" ...
+ * "Day 10"), courses in no folder last; inside a folder, by course name.
+ */
+export function compareReportCourses(
+  a: Pick<ReportCourse, 'name' | 'folderName'>,
+  b: Pick<ReportCourse, 'name' | 'folderName'>,
+): number {
+  const fa = a.folderName ?? null;
+  const fb = b.folderName ?? null;
+  if (fa !== fb) {
+    if (fa === null) return 1;
+    if (fb === null) return -1;
+    const diff = byText(fa, fb);
+    if (diff !== 0) return diff;
+  }
+  return byText(a.name, b.name);
+}
+
+export interface FolderSection {
+  /** null = courses in no folder ("Other"). */
+  folderName: string | null;
+  courses: LearnerCourseStatus[];
+  courseCount: number;
+  completedCount: number;
+  /** By total, same rule as the course score: points earned / available; null when unscored. */
+  scorePercent: number | null;
+}
+
+/** A learner's courses split into folder sections, in report order. */
+export function groupCoursesByFolder(courses: LearnerCourseStatus[]): FolderSection[] {
+  const sections: FolderSection[] = [];
+  for (const course of [...courses].sort(compareReportCourses)) {
+    let section = sections[sections.length - 1];
+    if (!section || section.folderName !== course.folderName) {
+      section = {
+        folderName: course.folderName,
+        courses: [],
+        courseCount: 0,
+        completedCount: 0,
+        scorePercent: null,
+      };
+      sections.push(section);
+    }
+    section.courses.push(course);
+  }
+  for (const section of sections) {
+    section.courseCount = section.courses.length;
+    section.completedCount = section.courses.filter((c) => c.completed).length;
+    let earned = 0;
+    let total = 0;
+    for (const c of section.courses) {
+      if (c.scoreTotal) {
+        earned += c.scoreEarned ?? 0;
+        total += c.scoreTotal;
+      }
+    }
+    section.scorePercent = pointsPercent(total > 0 ? { earned, total } : null);
+  }
+  return sections;
+}
+
+/** "21 Dec 2026, 13:05" in GMT+8 (the team's time zone); null stays null. */
+export function formatDateTimeGmt8(iso: string | null): string | null {
+  if (!iso) return null;
+  const time = new Date(iso).getTime();
+  if (Number.isNaN(time)) return null;
+  const d = new Date(time + 8 * 3600 * 1000);
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+/** "2026-12-21 13:05" in GMT+8, for the CSV (sorts and reads well in Excel). */
+export function csvDateTimeGmt8(iso: string | null): string | null {
+  if (!iso) return null;
+  const time = new Date(iso).getTime();
+  if (Number.isNaN(time)) return null;
+  return new Date(time + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+}
+
 export function buildDashboardSummary(input: BuildSummaryInput): DashboardSummary {
-  const courses = [...input.courses].sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-  );
+  const courses = [...input.courses].sort(compareReportCourses);
   return {
     generatedAt: (input.now ?? new Date()).toISOString(),
     totalCourses: courses.length,
@@ -363,7 +460,6 @@ export function groupLearnersByBatch(learners: LearnerReport[]): BatchGroup[] {
                 measurable.length,
             ),
       averageTotalSeconds: meanOf(members.map((m) => m.totalActiveSeconds)),
-      averageDurationSeconds: meanOf(members.map((m) => m.averageDurationSeconds)),
       averageScorePercent: meanOf(members.map((m) => m.averageScorePercent)),
     });
   }
@@ -447,6 +543,8 @@ export interface CsvLabels {
   missingQuizzes: string;
   /** "{n}" is replaced with the count. */
   missingSlides: string;
+  /** Day (folder) column for courses in no folder. */
+  noFolder: string;
 }
 
 export const DEFAULT_CSV_LABELS: CsvLabels = {
@@ -462,6 +560,7 @@ export const DEFAULT_CSV_LABELS: CsvLabels = {
   slide: 'Slide',
   missingQuizzes: '{n} quiz(zes) not submitted',
   missingSlides: '{n} slide(s) not viewed',
+  noFolder: 'Other',
 };
 
 /** True when the learner's furthest slide is the course's last slide. */
@@ -523,9 +622,10 @@ export const CSV_HEADER = [
   'Learner completed',
   'Learner completion %',
   'Learner total time',
-  'Learner avg duration',
   'Learner avg score %',
+  'Day (folder)',
   'Course',
+  'Started (GMT+8)',
   'Status',
   'Duration',
   'Score %',
@@ -554,18 +654,19 @@ export function buildDashboardCsv(
         learner.completedCount,
         learner.completionPercent,
         formatDuration(learner.totalActiveSeconds),
-        formatDuration(learner.averageDurationSeconds),
         learner.averageScorePercent,
       ];
       if (learner.courses.length === 0) {
-        lines.push([...base, null, null, null, null, null].map(csvCell).join(','));
+        lines.push([...base, null, null, null, null, null, null, null].map(csvCell).join(','));
         continue;
       }
-      for (const course of learner.courses) {
+      for (const course of [...learner.courses].sort(compareReportCourses)) {
         lines.push(
           [
             ...base,
+            course.folderName ?? labels.noFolder,
             course.name,
+            csvDateTimeGmt8(course.startedAt),
             courseStatusText(course, labels),
             formatDuration(course.activeSeconds),
             course.scorePercent,

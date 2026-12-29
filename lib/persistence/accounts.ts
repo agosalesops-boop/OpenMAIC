@@ -258,6 +258,33 @@ export async function updateAccountBatchLabel(
   return row ? toAccount(row) : null;
 }
 
+/** Longest display name accepted when renaming an account. */
+export const ACCOUNT_NAME_MAX_LENGTH = 100;
+
+/**
+ * Rename an account. Names must stay unique (ignoring case and surrounding
+ * spaces) so Reports stay unambiguous: returns 'duplicate' when another
+ * account already uses the name, null when the account does not exist.
+ */
+export async function updateAccountName(
+  queryable: Queryable,
+  id: string,
+  name: string,
+): Promise<Account | null | 'duplicate'> {
+  const trimmed = name.trim();
+  const clash = await queryable.query<{ id: string } & Record<string, unknown>>(
+    'SELECT id FROM accounts WHERE lower(trim(name)) = lower($2) AND id <> $1 LIMIT 1',
+    [id, trimmed],
+  );
+  if (clash.rows.length > 0) return 'duplicate';
+  const result = await queryable.query<RawAccountRow>(
+    `UPDATE accounts SET name = $2 WHERE id = $1 RETURNING ${ACCOUNT_COLUMNS}`,
+    [id, trimmed],
+  );
+  const row = result.rows[0];
+  return row ? toAccount(row) : null;
+}
+
 /** Look up an active (non-revoked) account by its submitted access code. */
 export async function verifyAccountCode(
   queryable: Queryable,

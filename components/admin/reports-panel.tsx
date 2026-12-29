@@ -25,9 +25,19 @@ import { Progress } from '@/components/ui/progress';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useI18n } from '@/lib/hooks/use-i18n';
 import {
+  ALL_BATCHES,
+  LEARNERS_PER_PAGE,
+  LearnerFilterBar,
+  ListPager,
+  matchesLearnerFilter,
+  pageCount,
+} from '@/components/admin/list-filters';
+import {
   buildDashboardCsv,
   filterGroupsBySelection,
+  formatDateTimeGmt8,
   formatDuration,
+  groupCoursesByFolder,
   groupLearnersByBatch,
   missingText,
   reachedLastSlide,
@@ -52,6 +62,9 @@ export function ReportsPanel() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   /** Learner ids ticked for export. Empty = export everything visible. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [nameQuery, setNameQuery] = useState('');
+  const [batchFilter, setBatchFilter] = useState(ALL_BATCHES);
+  const [page, setPage] = useState(0);
 
   // Initial load: state is only set in the async callbacks, never
   // synchronously in the effect body (react-hooks/set-state-in-effect).
@@ -78,11 +91,36 @@ export function ReportsPanel() {
       .finally(() => setLoading(false));
   }
 
+  const batchLabels = useMemo(
+    () =>
+      Array.from(
+        new Set((summary?.learners ?? []).map((l) => l.batchLabel).filter((b): b is string => !!b)),
+      ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+    [summary],
+  );
+  const hasUnlabelled = (summary?.learners ?? []).some((l) => !l.batchLabel);
+
+  // Filtered (not paged): what the export and the batch averages cover.
   const groups = useMemo(() => {
     if (!summary) return [];
-    const visible = showRevoked ? summary.learners : summary.learners.filter((l) => !l.revoked);
+    const visible = (
+      showRevoked ? summary.learners : summary.learners.filter((l) => !l.revoked)
+    ).filter((l) => matchesLearnerFilter(l, nameQuery, batchFilter));
     return groupLearnersByBatch(visible);
-  }, [summary, showRevoked]);
+  }, [summary, showRevoked, nameQuery, batchFilter]);
+
+  // 20 learners per page, in on-screen order; batch headers keep their full averages.
+  const filteredCount = groups.reduce((n, g) => n + g.learners.length, 0);
+  const currentPage = Math.min(page, pageCount(filteredCount) - 1);
+  const pagedGroups = useMemo(() => {
+    const ordered = groups.flatMap((g) => g.learners.map((l) => l.id));
+    const onPage = new Set(
+      ordered.slice(currentPage * LEARNERS_PER_PAGE, (currentPage + 1) * LEARNERS_PER_PAGE),
+    );
+    return groups
+      .map((g) => ({ ...g, learners: g.learners.filter((l) => onPage.has(l.id)) }))
+      .filter((g) => g.learners.length > 0);
+  }, [groups, currentPage]);
 
   const visibleLearnerCount = groups.reduce((n, g) => n + g.memberCount, 0);
   // Only ticks on learners currently on screen count (e.g. hidden revoked ones don't).
@@ -114,13 +152,6 @@ export function ReportsPanel() {
       parts.push(
         t('settings.reports.avgTotalTime', {
           time: formatDuration(group.averageTotalSeconds) ?? '',
-        }),
-      );
-    }
-    if (group.averageDurationSeconds !== null) {
-      parts.push(
-        t('settings.reports.avgDuration', {
-          time: formatDuration(group.averageDurationSeconds) ?? '',
         }),
       );
     }
@@ -191,6 +222,7 @@ export function ReportsPanel() {
       completed: t('settings.reports.csvCompleted'),
       manual: t('settings.reports.manualSuffix'),
       slide: t('settings.reports.csvSlide'),
+      noFolder: t('settings.reports.folderOther'),
       ...missingLabels(),
     });
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -293,6 +325,26 @@ export function ReportsPanel() {
           {t('settings.reports.loadError')}
         </p>
       )}
+      {summary !== null && summary.learners.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <LearnerFilterBar
+            nameQuery={nameQuery}
+            onNameQueryChange={(value) => {
+              setNameQuery(value);
+              setPage(0);
+            }}
+            batch={batchFilter}
+            onBatchChange={(value) => {
+              setBatchFilter(value);
+              setPage(0);
+            }}
+            batchLabels={batchLabels}
+            hasUnlabelled={hasUnlabelled}
+          />
+          <ListPager page={currentPage} total={filteredCount} onPageChange={setPage} />
+        </div>
+      )}
+
       {summary !== null && groups.length === 0 && (
         <p className="py-6 text-center text-sm text-muted-foreground">
           {t('settings.reports.emptyState')}
@@ -301,7 +353,7 @@ export function ReportsPanel() {
 
       {/* Batches */}
       <div className="space-y-3">
-        {groups.map((group) => (
+        {pagedGroups.map((group) => (
           <Collapsible
             key={group.label ?? '__ungrouped__'}
             defaultOpen
@@ -358,9 +410,6 @@ export function ReportsPanel() {
                     <th className="text-right font-medium px-3 py-2 w-16">%</th>
                     <th className="text-right font-medium px-3 py-2 whitespace-nowrap">
                       {t('settings.reports.tableTotalTime')}
-                    </th>
-                    <th className="text-right font-medium px-3 py-2 whitespace-nowrap">
-                      {t('settings.reports.tableAvgDuration')}
                     </th>
                     <th className="text-right font-medium px-3 py-2 whitespace-nowrap">
                       {t('settings.reports.tableAvgScore')}
@@ -437,9 +486,6 @@ export function ReportsPanel() {
                           <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground whitespace-nowrap">
                             {formatDuration(learner.totalActiveSeconds) ?? '—'}
                           </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground whitespace-nowrap">
-                            {formatDuration(learner.averageDurationSeconds) ?? '—'}
-                          </td>
                           <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
                             {learner.averageScorePercent === null
                               ? '—'
@@ -448,7 +494,7 @@ export function ReportsPanel() {
                         </tr>
                         {isOpen && (
                           <tr className="bg-muted/20">
-                            <td colSpan={8} className="px-3 py-2">
+                            <td colSpan={7} className="px-3 py-2">
                               {learner.courses.length === 0 ? (
                                 <p className="py-1 pl-5 text-xs text-muted-foreground">
                                   {t('settings.reports.noCoursesInScope')}
@@ -458,6 +504,9 @@ export function ReportsPanel() {
                                   <li className="flex items-center gap-2 text-[11px] uppercase tracking-wide text-muted-foreground/80">
                                     <span className="w-3.5 shrink-0" />
                                     <span className="flex-1" />
+                                    <span className="w-36 text-right">
+                                      {t('settings.reports.columnStarted')}
+                                    </span>
                                     <span className="w-64 text-right">
                                       {t('settings.reports.columnStatus')}
                                     </span>
@@ -468,33 +517,54 @@ export function ReportsPanel() {
                                       {t('settings.reports.columnScore')}
                                     </span>
                                   </li>
-                                  {learner.courses.map((course) => (
-                                    <li
-                                      key={course.stageId}
-                                      className="flex items-center gap-2 text-xs"
-                                    >
-                                      {course.completed ? (
-                                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                                      ) : (
-                                        <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />
-                                      )}
-                                      <span
-                                        className={`flex-1 truncate ${course.completed ? '' : 'text-muted-foreground'}`}
-                                      >
-                                        {course.name}
-                                      </span>
-                                      <span className="w-64 shrink-0 text-right text-muted-foreground leading-snug">
-                                        {courseStatusLabel(course)}
-                                      </span>
-                                      <span className="w-20 text-right tabular-nums text-muted-foreground whitespace-nowrap">
-                                        {formatDuration(course.activeSeconds) ?? '—'}
-                                      </span>
-                                      <span className="w-14 text-right tabular-nums text-muted-foreground">
-                                        {course.scorePercent === null
-                                          ? '—'
-                                          : `${course.scorePercent}%`}
-                                      </span>
-                                    </li>
+                                  {groupCoursesByFolder(learner.courses).map((section) => (
+                                    <Fragment key={section.folderName ?? '__other__'}>
+                                      <li className="flex items-center gap-2 pt-2 text-xs font-medium">
+                                        <span className="w-3.5 shrink-0" />
+                                        <span className="flex-1">
+                                          {section.folderName ?? t('settings.reports.folderOther')}
+                                          <span className="ml-2 font-normal text-muted-foreground">
+                                            {t('settings.reports.folderSummary', {
+                                              done: String(section.completedCount),
+                                              total: String(section.courseCount),
+                                            })}
+                                            {section.scorePercent !== null &&
+                                              ` · ${t('settings.reports.folderScore', { percent: String(section.scorePercent) })}`}
+                                          </span>
+                                        </span>
+                                      </li>
+                                      {section.courses.map((course) => (
+                                        <li
+                                          key={course.stageId}
+                                          className="flex items-center gap-2 text-xs"
+                                        >
+                                          {course.completed ? (
+                                            <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                          ) : (
+                                            <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />
+                                          )}
+                                          <span
+                                            className={`flex-1 truncate ${course.completed ? '' : 'text-muted-foreground'}`}
+                                          >
+                                            {course.name}
+                                          </span>
+                                          <span className="w-36 shrink-0 text-right tabular-nums text-muted-foreground whitespace-nowrap">
+                                            {formatDateTimeGmt8(course.startedAt) ?? '—'}
+                                          </span>
+                                          <span className="w-64 shrink-0 text-right text-muted-foreground leading-snug">
+                                            {courseStatusLabel(course)}
+                                          </span>
+                                          <span className="w-20 text-right tabular-nums text-muted-foreground whitespace-nowrap">
+                                            {formatDuration(course.activeSeconds) ?? '—'}
+                                          </span>
+                                          <span className="w-14 text-right tabular-nums text-muted-foreground">
+                                            {course.scorePercent === null
+                                              ? '—'
+                                              : `${course.scorePercent}%`}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </Fragment>
                                   ))}
                                 </ul>
                               )}

@@ -72,6 +72,7 @@ export async function listAllProgress(
     const progress = rowToCourseProgress(row);
     const inner = map.get(progress.accountId) ?? new Map<string, CourseProgressSummary>();
     inner.set(progress.stageId, {
+      startedAt: progress.startedAt,
       activeSeconds: progress.activeSeconds,
       slideReached: progress.maxSlide,
       totalSlides: progress.totalSlides,

@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildDashboardCsv,
+  compareReportCourses,
+  csvDateTimeGmt8,
+  formatDateTimeGmt8,
+  groupCoursesByFolder,
   buildDashboardSummary,
   courseStatusText,
   csvCell,
@@ -169,14 +173,16 @@ describe('CSV export', () => {
     expect(csv.startsWith('﻿')).toBe(true);
     const lines = csv.slice(1).trimEnd().split('\r\n');
     expect(lines[0]).toBe(
-      'Batch,Learner,Account status,Scope,Learner courses,Learner completed,Learner completion %,Learner total time,Learner avg duration,Learner avg score %,Course,Status,Duration,Score %,Completed on',
+      'Batch,Learner,Account status,Scope,Learner courses,Learner completed,Learner completion %,Learner total time,Learner avg score %,Day (folder),Course,Started (GMT+8),Status,Duration,Score %,Completed on',
     );
-    expect(lines[1]).toBe('Sept A,ANN,Active,Assigned,1,1,100,,,,Intro,Completed,,,2026-09-10');
+    expect(lines[1]).toBe(
+      'Sept A,ANN,Active,Assigned,1,1,100,,,Other,Intro,,Completed,,,2026-09-10',
+    );
     expect(lines[2]).toBe(
-      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,,,,Intro,Not started,,,',
+      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,,,Other,Intro,,Not started,,,',
     );
     expect(lines[3]).toBe(
-      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,,,,"Pricing, advanced",Not started,,,',
+      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,,,Other,"Pricing, advanced",,Not started,,,',
     );
     expect(lines).toHaveLength(4);
   });
@@ -192,7 +198,7 @@ describe('CSV export', () => {
       .slice(1)
       .trimEnd()
       .split('\r\n');
-    expect(lines[1]).toBe('Ungrouped,SOLO,Active,Unrestricted (whole library),0,0,,,,,,,,,');
+    expect(lines[1]).toBe('Ungrouped,SOLO,Active,Unrestricted (whole library),0,0,,,,,,,,,,');
   });
 });
 
@@ -267,16 +273,16 @@ describe('automatic progress in the report', () => {
       .trimEnd()
       .split('\r\n');
     expect(lines[1]).toBe(
-      'Nov A,ANN,Active,Assigned,4,2,50,47 min,42 min,75,Keno,Completed,42 min,75,2026-11-20',
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Keno,,Completed,42 min,75,2026-11-20',
     );
     expect(lines[2]).toBe(
-      'Nov A,ANN,Active,Assigned,4,2,50,47 min,42 min,75,Old course,Completed (manual),,,2026-11-01',
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Old course,,Completed (manual),,,2026-11-01',
     );
     expect(lines[3]).toBe(
-      'Nov A,ANN,Active,Assigned,4,2,50,47 min,42 min,75,Pricing,Slide 3 / 8,5 min,,',
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Pricing,,Slide 3 / 8,5 min,,',
     );
     expect(lines[4]).toBe(
-      'Nov A,ANN,Active,Assigned,4,2,50,47 min,42 min,75,Soccer,Not started,,,',
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Soccer,,Not started,,,',
     );
   });
 });
@@ -353,9 +359,8 @@ describe('learner and batch averages', () => {
   });
   const byId = Object.fromEntries(summary.learners.map((l) => [l.id, l]));
 
-  it('sums total time and averages completed-course duration and score per learner', () => {
+  it('sums total time and averages score per learner', () => {
     expect(byId.ann.totalActiveSeconds).toBe(2100); // includes the in-progress course
-    expect(byId.ann.averageDurationSeconds).toBe(900); // (1200 + 600) / 2, completed only
     expect(byId.ann.averageScorePercent).toBe(70); // (80 + 60) / 2
     expect(byId.cat.totalActiveSeconds).toBeNull(); // nothing tracked
     expect(byId.cat.averageScorePercent).toBeNull();
@@ -364,7 +369,6 @@ describe('learner and batch averages', () => {
   it('averages learners per batch, skipping learners with nothing tracked', () => {
     const [batch] = groupLearnersByBatch(summary.learners);
     expect(batch.averageTotalSeconds).toBe(1950); // (2100 + 1800) / 2
-    expect(batch.averageDurationSeconds).toBe(1350); // (900 + 1800) / 2
     expect(batch.averageScorePercent).toBe(85); // (70 + 100) / 2
   });
 
@@ -577,5 +581,75 @@ describe('summarizeForStrip', () => {
       completions: new Map(),
     });
     expect(summarizeForStrip(summary).averageCompletion).toBeNull();
+  });
+});
+
+describe('courses grouped by folder (Day)', () => {
+  const summary = buildDashboardSummary({
+    courses: [
+      { id: 'a', name: 'Keno', folderName: 'Day 3' },
+      { id: 'b', name: 'Sportsbook 10', folderName: 'Day 2' },
+      { id: 'c', name: 'Sportsbook 2', folderName: 'Day 2' },
+      { id: 'd', name: 'Gaming Agent' },
+      { id: 'e', name: 'Promo', folderName: 'Day 10' },
+    ],
+    learners: [learner('ann', 'Dec')],
+    assignments: new Map(),
+    completions: new Map([['ann', done({ c: '2026-12-22T05:00:00Z' })]]),
+    progress: new Map([
+      [
+        'ann',
+        new Map([
+          [
+            'c',
+            {
+              startedAt: new Date('2026-12-22T04:35:00Z'),
+              activeSeconds: 600,
+              slideReached: 5,
+              totalSlides: 5,
+              scorePercent: 80,
+              completedAt: new Date('2026-12-22T05:00:00Z'),
+              quizEarned: 8,
+              quizTotal: 10,
+              submittedQuizIds: ['q'],
+            },
+          ],
+        ]),
+      ],
+    ]),
+  });
+
+  it('orders by folder (numbers in order), no folder last, then by name', () => {
+    expect(summary.courses.map((c) => c.name)).toEqual([
+      'Sportsbook 2',
+      'Sportsbook 10',
+      'Keno',
+      'Promo',
+      'Gaming Agent',
+    ]);
+    expect(
+      compareReportCourses({ name: 'A', folderName: null }, { name: 'B', folderName: 'Day 1' }),
+    ).toBe(1);
+  });
+
+  it('summarises each folder: completed x of y and score by total', () => {
+    const sections = groupCoursesByFolder(summary.learners[0].courses);
+    expect(
+      sections.map((s) => [s.folderName, s.courseCount, s.completedCount, s.scorePercent]),
+    ).toEqual([
+      ['Day 2', 2, 1, 80],
+      ['Day 3', 1, 0, null],
+      ['Day 10', 1, 0, null],
+      [null, 1, 0, null],
+    ]);
+  });
+
+  it('carries the start time and shows it in GMT+8', () => {
+    const course = summary.learners[0].courses.find((c) => c.stageId === 'c');
+    expect(course?.startedAt).toBe('2026-12-22T04:35:00.000Z');
+    expect(formatDateTimeGmt8('2026-12-22T04:35:00Z')).toBe('22 Dec 2026, 12:35');
+    expect(formatDateTimeGmt8('2026-12-31T20:10:00Z')).toBe('1 Jan 2027, 04:10');
+    expect(csvDateTimeGmt8('2026-12-22T04:35:00Z')).toBe('2026-12-22 12:35');
+    expect(formatDateTimeGmt8(null)).toBeNull();
   });
 });
