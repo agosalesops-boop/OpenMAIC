@@ -32,7 +32,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const { id } = await params;
   const { pool } = await getServerPersistenceProvider(connectionString);
-  const progress = await restartCourse(pool, id, stageId, guard.accountId);
+  let progress;
+  try {
+    progress = await restartCourse(pool, id, stageId, guard.accountId);
+  } catch (error) {
+    // Admin-only route: pass the reason on so the trainer (and support) can see it.
+    console.error('[Restart] Failed:', error);
+    return apiError(
+      'INTERNAL_ERROR',
+      500,
+      'Restart failed',
+      error instanceof Error ? error.message : String(error),
+    );
+  }
   if (!progress) {
     return apiError('INVALID_REQUEST', 409, 'Only a completed course can be restarted');
   }

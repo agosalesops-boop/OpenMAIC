@@ -370,7 +370,7 @@ export async function restartCourse(
     await queryable.query(
       `INSERT INTO course_attempts (account_id, stage_id, attempt, started_at, completed_at,
          restarted_by)
-       VALUES ($1, $2, 1, $3, $3, $4)
+       VALUES ($1, $2, 1, $3::timestamptz, $3::timestamptz, $4::text)
        ON CONFLICT (account_id, stage_id, attempt) DO NOTHING`,
       [accountId, stageId, completedAt, restartedBy],
     );
@@ -387,10 +387,10 @@ export async function restartCourse(
   await queryable.query(
     `INSERT INTO course_attempts (account_id, stage_id, attempt, started_at, completed_at,
        active_seconds, viewed_scene_ids, quiz_scores, max_slide, total_slides, restarted_by)
-     SELECT account_id, stage_id, attempt, started_at, $3, active_seconds,
-       viewed_scene_ids, quiz_scores, max_slide, total_slides, $4
+     SELECT account_id, stage_id, attempt, started_at, $3::timestamptz, active_seconds,
+       viewed_scene_ids, quiz_scores, max_slide, total_slides, $4::text
      FROM course_progress
-     WHERE account_id = $1 AND stage_id = $2 AND attempt = $5
+     WHERE account_id = $1 AND stage_id = $2 AND attempt = $5::int
      ON CONFLICT (account_id, stage_id, attempt) DO NOTHING`,
     [accountId, stageId, completedAt, restartedBy, current.attempt],
   );
@@ -405,7 +405,7 @@ export async function restartCourse(
        quiz_scores = '{}'::jsonb,
        max_slide = 0,
        completed_at = NULL
-     WHERE account_id = $1 AND stage_id = $2 AND attempt = $3
+     WHERE account_id = $1 AND stage_id = $2 AND attempt = $3::int
      RETURNING ${PROGRESS_COLUMNS}`,
     [accountId, stageId, current.attempt],
   );

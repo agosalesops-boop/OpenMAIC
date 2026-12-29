@@ -95,7 +95,12 @@ export function ReportsPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ stageId: pendingRestart.stageId }),
       });
-      if (!res.ok) throw new Error('failed');
+      if (!res.ok) {
+        const body: { error?: string; details?: string } | null = await res
+          .json()
+          .catch(() => null);
+        throw new Error([body?.error, body?.details].filter(Boolean).join(': ') || 'failed');
+      }
       const data: { attempt?: number } = await res.json();
       toast.success(
         t('settings.reports.restartSuccess', {
@@ -106,8 +111,13 @@ export function ReportsPanel() {
       );
       setPendingRestart(null);
       handleRefresh();
-    } catch {
-      toast.error(t('settings.reports.restartError'));
+    } catch (error) {
+      const reason = error instanceof Error && error.message !== 'failed' ? error.message : '';
+      toast.error(
+        reason
+          ? `${t('settings.reports.restartError')} (${reason})`
+          : t('settings.reports.restartError'),
+      );
     } finally {
       setRestarting(false);
     }
