@@ -37,6 +37,26 @@ CREATE TABLE IF NOT EXISTS course_progress (
 );
 
 CREATE INDEX IF NOT EXISTS course_progress_account_idx ON course_progress (account_id);
+
+ALTER TABLE course_progress ADD COLUMN IF NOT EXISTS attempt INTEGER NOT NULL DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS course_attempts (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  stage_id TEXT NOT NULL,
+  attempt INTEGER NOT NULL,
+  started_at TIMESTAMPTZ NOT NULL,
+  completed_at TIMESTAMPTZ,
+  active_seconds INTEGER NOT NULL DEFAULT 0,
+  viewed_scene_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  quiz_scores JSONB NOT NULL DEFAULT '{}'::jsonb,
+  max_slide INTEGER NOT NULL DEFAULT 0,
+  total_slides INTEGER NOT NULL DEFAULT 0,
+  restarted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  restarted_by TEXT,
+  PRIMARY KEY (account_id, stage_id, attempt)
+);
+
+ALTER TABLE course_attempts ENABLE ROW LEVEL SECURITY
 `;
 
 export async function ensureCourseProgressSchema(queryable: Queryable): Promise<void> {
@@ -57,6 +77,8 @@ export interface CourseProgress {
   maxSlide: number;
   totalSlides: number;
   completedAt: Date | null;
+  /** 1 = first time through; 2+ after a trainer restarted the course. */
+  attempt: number;
 }
 
 export interface CourseProgressRow extends Record<string, unknown> {
@@ -70,10 +92,11 @@ export interface CourseProgressRow extends Record<string, unknown> {
   max_slide: number | string;
   total_slides: number | string;
   completed_at: Date | string | null;
+  attempt?: number | string;
 }
 
 const PROGRESS_COLUMNS = `account_id, stage_id, started_at, last_active_at, active_seconds,
-  viewed_scene_ids, quiz_scores, max_slide, total_slides, completed_at`;
+  viewed_scene_ids, quiz_scores, max_slide, total_slides, completed_at, attempt`;
 
 function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
@@ -122,6 +145,7 @@ export function rowToCourseProgress(row: CourseProgressRow): CourseProgress {
     maxSlide: Number(row.max_slide) || 0,
     totalSlides: Number(row.total_slides) || 0,
     completedAt: row.completed_at === null ? null : toDate(row.completed_at),
+    attempt: Number(row.attempt) || 1,
   };
 }
 
@@ -291,4 +315,91 @@ export async function syncProgressWithScenes(
   }
   const row = result.rows[0];
   return row ? rowToCourseProgress(row) : progress;
+}
+
+/** A finished earlier attempt, kept when a trainer restarts a course. */
+export interface PastAttempt {
+  accountId: string;
+  stageId: string;
+  attempt: number;
+  startedAt: Date;
+  completedAt: Date | null;
+  activeSeconds: number;
+  quizScores: Record<string, QuizScore>;
+  maxSlide: number;
+  totalSlides: number;
+}
+
+/**
+ * Restart a completed course for a learner (trainer request): the finished
+ * attempt is kept in `course_attempts`, and the learner's progress starts
+ * over as the next attempt -- slides and quizzes locked again from slide 1,
+ * time counted from zero. The course's `completions` row stays, so it still
+ * counts as completed. Returns the new progress, or null when the course is
+ * not (yet) completed by this learner.
+ */
+export async function restartCourse(
+  queryable: Queryable,
+  accountId: string,
+  stageId: string,
+  restartedBy: string | null,
+): Promise<CourseProgress | null> {
+  const result = await queryable.query<CourseProgressRow>(
+    `WITH archived AS (
+       INSERT INTO course_attempts (account_id, stage_id, attempt, started_at, completed_at,
+         active_seconds, viewed_scene_ids, quiz_scores, max_slide, total_slides, restarted_by)
+       SELECT account_id, stage_id, attempt, started_at, completed_at, active_seconds,
+         viewed_scene_ids, quiz_scores, max_slide, total_slides, $3
+       FROM course_progress
+       WHERE account_id = $1 AND stage_id = $2 AND completed_at IS NOT NULL
+       ON CONFLICT (account_id, stage_id, attempt) DO NOTHING
+       RETURNING account_id, stage_id, attempt
+     )
+     UPDATE course_progress p SET
+       attempt = a.attempt + 1,
+       started_at = now(),
+       last_active_at = now(),
+       active_seconds = 0,
+       viewed_scene_ids = '[]'::jsonb,
+       quiz_scores = '{}'::jsonb,
+       max_slide = 0,
+       completed_at = NULL
+     FROM archived a
+     WHERE p.account_id = a.account_id AND p.stage_id = a.stage_id
+     RETURNING ${PROGRESS_COLUMNS.replace(/(\w+)/g, 'p.$1')}`,
+    [accountId, stageId, restartedBy],
+  );
+  const row = result.rows[0];
+  return row ? rowToCourseProgress(row) : null;
+}
+
+/** accountId -> (stageId -> earlier attempts, oldest first), for Reports. */
+export async function listAllPastAttempts(
+  queryable: Queryable,
+): Promise<Map<string, Map<string, PastAttempt[]>>> {
+  const result = await queryable.query<CourseProgressRow>(
+    `SELECT account_id, stage_id, attempt, started_at, started_at AS last_active_at,
+       active_seconds, viewed_scene_ids, quiz_scores, max_slide, total_slides, completed_at
+     FROM course_attempts ORDER BY account_id, stage_id, attempt`,
+  );
+  const map = new Map<string, Map<string, PastAttempt[]>>();
+  for (const row of result.rows) {
+    const p = rowToCourseProgress(row);
+    const inner = map.get(p.accountId) ?? new Map<string, PastAttempt[]>();
+    const list = inner.get(p.stageId) ?? [];
+    list.push({
+      accountId: p.accountId,
+      stageId: p.stageId,
+      attempt: p.attempt,
+      startedAt: p.startedAt,
+      completedAt: p.completedAt,
+      activeSeconds: p.activeSeconds,
+      quizScores: p.quizScores,
+      maxSlide: p.maxSlide,
+      totalSlides: p.totalSlides,
+    });
+    inner.set(p.stageId, list);
+    map.set(p.accountId, inner);
+  }
+  return map;
 }

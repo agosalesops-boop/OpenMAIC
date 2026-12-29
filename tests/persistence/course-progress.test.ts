@@ -10,8 +10,10 @@ import {
 import {
   ensureCourseProgressSchema,
   getCourseProgress,
+  listAllPastAttempts,
   recordActivity,
   recordQuizScore,
+  restartCourse,
   syncProgressWithScenes,
 } from '@/lib/persistence/course-progress';
 import { listAllProgress, listManualCompletions } from '@/lib/persistence/reporting';
@@ -114,5 +116,38 @@ describe('course progress persistence', () => {
     expect([...((await listManualCompletions(pool as never)).get(accountId) ?? [])]).toEqual([
       'old',
     ]);
+  });
+
+  it('restarts a completed course as the next attempt and keeps the first one', async () => {
+    await recordActivity(pool as never, accountId, 'c1', { sceneId: 's1', activeSeconds: 60 });
+    await recordQuizScore(pool as never, accountId, 'c1', { sceneId: 'q1', earned: 3, total: 4 });
+    let progress = await recordActivity(pool as never, accountId, 'c1', {
+      sceneId: 's2',
+      activeSeconds: 30,
+    });
+    progress = await syncProgressWithScenes(pool as never, progress, scenes);
+    expect(progress.completedAt).not.toBeNull();
+
+    // Not completed yet -> nothing to restart.
+    expect(await restartCourse(pool as never, accountId, 'other', 'admin')).toBeNull();
+
+    const restarted = await restartCourse(pool as never, accountId, 'c1', 'admin');
+    expect(restarted).toMatchObject({
+      attempt: 2,
+      activeSeconds: 0,
+      viewedSceneIds: [],
+      quizScores: {},
+      completedAt: null,
+      maxSlide: 0,
+    });
+    // In progress again -> a second restart is refused until it is finished.
+    expect(await restartCourse(pool as never, accountId, 'c1', 'admin')).toBeNull();
+
+    const past = (await listAllPastAttempts(pool as never)).get(accountId)?.get('c1') ?? [];
+    expect(past.map((a) => [a.attempt, a.activeSeconds, a.quizScores.q1?.earned])).toEqual([
+      [1, 90, 3],
+    ]);
+    // The course still counts as completed.
+    expect(await getCompletion(pool as never, accountId, 'c1')).not.toBeNull();
   });
 });

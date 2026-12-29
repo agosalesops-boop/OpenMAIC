@@ -82,6 +82,7 @@ export async function listAllProgress(
       quizEarned: Object.values(progress.quizScores).reduce((sum, q) => sum + q.earned, 0),
       quizTotal: Object.values(progress.quizScores).reduce((sum, q) => sum + q.total, 0),
       submittedQuizIds: Object.keys(progress.quizScores),
+      attempt: progress.attempt,
     });
     map.set(progress.accountId, inner);
   }

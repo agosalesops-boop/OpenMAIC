@@ -97,8 +97,11 @@ export async function GET(req: NextRequest, { params }: Params) {
   const { id } = await params;
   const { pool } = await getServerPersistenceProvider(connectionString);
   const progress = await getCourseProgress(pool, accountId, id);
+  // After a trainer restart (attempt 2+), only the current attempt counts:
+  // the course is locked again until the learner finishes it this time.
   const completed =
-    progress?.completedAt != null || (await getCompletion(pool, accountId, id)) !== null;
+    progress?.completedAt != null ||
+    ((progress?.attempt ?? 1) === 1 && (await getCompletion(pool, accountId, id)) !== null);
   return apiSuccess({
     submittedQuizIds: progress ? Object.keys(progress.quizScores) : [],
     viewedSceneIds: progress?.viewedSceneIds ?? [],

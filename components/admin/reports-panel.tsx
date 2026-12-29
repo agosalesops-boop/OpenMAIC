@@ -16,8 +16,20 @@ import {
   Circle,
   Download,
   RefreshCw,
+  RotateCcw,
   Users,
 } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -43,6 +55,7 @@ import {
   reachedLastSlide,
   type DashboardSummary,
   type BatchGroup,
+  type CourseAttemptRow,
   type LearnerCourseStatus,
   type LearnerReport,
 } from '@/lib/reporting/dashboard';
@@ -65,6 +78,40 @@ export function ReportsPanel() {
   const [nameQuery, setNameQuery] = useState('');
   const [batchFilter, setBatchFilter] = useState(ALL_BATCHES);
   const [page, setPage] = useState(0);
+  const [pendingRestart, setPendingRestart] = useState<{
+    learnerId: string;
+    learnerName: string;
+    stageId: string;
+    courseName: string;
+  } | null>(null);
+  const [restarting, setRestarting] = useState(false);
+
+  async function handleConfirmRestart() {
+    if (!pendingRestart) return;
+    setRestarting(true);
+    try {
+      const res = await fetch(`/api/accounts/${pendingRestart.learnerId}/restart`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stageId: pendingRestart.stageId }),
+      });
+      if (!res.ok) throw new Error('failed');
+      const data: { attempt?: number } = await res.json();
+      toast.success(
+        t('settings.reports.restartSuccess', {
+          course: pendingRestart.courseName,
+          name: pendingRestart.learnerName,
+          attempt: String(data.attempt ?? ''),
+        }),
+      );
+      setPendingRestart(null);
+      handleRefresh();
+    } catch {
+      toast.error(t('settings.reports.restartError'));
+    } finally {
+      setRestarting(false);
+    }
+  }
 
   // Initial load: state is only set in the async callbacks, never
   // synchronously in the effect body (react-hooks/set-state-in-effect).
@@ -191,15 +238,33 @@ export function ReportsPanel() {
       return course.manual ? `${done} ${t('settings.reports.manualSuffix')}` : done;
     }
     if (course.status === 'not_started') return t('settings.reports.notCompleted');
-    const base =
+    const slideText =
       course.slideReached && course.totalSlides
         ? t('settings.reports.slideProgress', {
             current: String(course.slideReached),
             total: String(course.totalSlides),
           })
         : t('settings.reports.inProgress');
+    const base =
+      course.attemptCount > 1
+        ? `${t('settings.reports.inProgressAttempt', { n: String(course.attemptCount) })} · ${slideText}`
+        : slideText;
     const missing = reachedLastSlide(course) ? missingText(course, missingLabels()) : '';
     return missing ? `${base} · ${missing}` : base;
+  }
+
+  function attemptStatusLabel(attempt: CourseAttemptRow): string {
+    if (attempt.status === 'completed') {
+      return attempt.completedAt
+        ? t('settings.reports.completedOn', { date: formatDate(attempt.completedAt) })
+        : t('settings.reports.csvCompleted');
+    }
+    return attempt.slideReached && attempt.totalSlides
+      ? t('settings.reports.slideProgress', {
+          current: String(attempt.slideReached),
+          total: String(attempt.totalSlides),
+        })
+      : t('settings.reports.inProgress');
   }
 
   function missingLabels() {
@@ -223,6 +288,7 @@ export function ReportsPanel() {
       manual: t('settings.reports.manualSuffix'),
       slide: t('settings.reports.csvSlide'),
       noFolder: t('settings.reports.folderOther'),
+      inProgressAttempt: t('settings.reports.inProgressAttempt', { n: '{n}' }),
       ...missingLabels(),
     });
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -516,6 +582,10 @@ export function ReportsPanel() {
                                     <span className="w-14 text-right">
                                       {t('settings.reports.columnScore')}
                                     </span>
+                                    <span className="w-16 text-right">
+                                      {t('settings.reports.columnAttempts')}
+                                    </span>
+                                    <span className="w-7" />
                                   </li>
                                   {groupCoursesByFolder(learner.courses).map((section) => (
                                     <Fragment key={section.folderName ?? '__other__'}>
@@ -534,35 +604,88 @@ export function ReportsPanel() {
                                         </span>
                                       </li>
                                       {section.courses.map((course) => (
-                                        <li
-                                          key={course.stageId}
-                                          className="flex items-center gap-2 text-xs"
-                                        >
-                                          {course.completed ? (
-                                            <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                                          ) : (
-                                            <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />
-                                          )}
-                                          <span
-                                            className={`flex-1 truncate ${course.completed ? '' : 'text-muted-foreground'}`}
-                                          >
-                                            {course.name}
-                                          </span>
-                                          <span className="w-36 shrink-0 text-right tabular-nums text-muted-foreground whitespace-nowrap">
-                                            {formatDateTimeGmt8(course.startedAt) ?? '—'}
-                                          </span>
-                                          <span className="w-64 shrink-0 text-right text-muted-foreground leading-snug">
-                                            {courseStatusLabel(course)}
-                                          </span>
-                                          <span className="w-20 text-right tabular-nums text-muted-foreground whitespace-nowrap">
-                                            {formatDuration(course.activeSeconds) ?? '—'}
-                                          </span>
-                                          <span className="w-14 text-right tabular-nums text-muted-foreground">
-                                            {course.scorePercent === null
-                                              ? '—'
-                                              : `${course.scorePercent}%`}
-                                          </span>
-                                        </li>
+                                        <Fragment key={course.stageId}>
+                                          <li className="flex items-center gap-2 text-xs">
+                                            {course.completed ? (
+                                              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                            ) : (
+                                              <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50" />
+                                            )}
+                                            <span
+                                              className={`flex-1 truncate ${course.completed ? '' : 'text-muted-foreground'}`}
+                                            >
+                                              {course.name}
+                                            </span>
+                                            <span className="w-36 shrink-0 text-right tabular-nums text-muted-foreground whitespace-nowrap">
+                                              {formatDateTimeGmt8(course.startedAt) ?? '—'}
+                                            </span>
+                                            <span className="w-64 shrink-0 text-right text-muted-foreground leading-snug">
+                                              {courseStatusLabel(course)}
+                                            </span>
+                                            <span className="w-20 text-right tabular-nums text-muted-foreground whitespace-nowrap">
+                                              {formatDuration(course.activeSeconds) ?? '—'}
+                                            </span>
+                                            <span className="w-14 text-right tabular-nums text-muted-foreground">
+                                              {course.scorePercent === null
+                                                ? '—'
+                                                : `${course.scorePercent}%`}
+                                            </span>
+                                            <span className="w-16 text-right tabular-nums text-muted-foreground">
+                                              {course.attemptCount}
+                                            </span>
+                                            <span className="w-7 flex justify-end">
+                                              {course.canRestart && (
+                                                <Button
+                                                  variant="ghost"
+                                                  size="sm"
+                                                  className="h-6 w-6 p-0"
+                                                  title={t('settings.reports.restartButton')}
+                                                  aria-label={t('settings.reports.restartButton')}
+                                                  onClick={() =>
+                                                    setPendingRestart({
+                                                      learnerId: learner.id,
+                                                      learnerName: learner.name,
+                                                      stageId: course.stageId,
+                                                      courseName: course.name,
+                                                    })
+                                                  }
+                                                >
+                                                  <RotateCcw className="h-3.5 w-3.5" />
+                                                </Button>
+                                              )}
+                                            </span>
+                                          </li>
+                                          {course.attemptCount > 1 &&
+                                            course.attempts.map((attempt) => (
+                                              <li
+                                                key={`${course.stageId}-${attempt.attempt}`}
+                                                className="flex items-center gap-2 text-[11px] text-muted-foreground"
+                                              >
+                                                <span className="w-3.5 shrink-0" />
+                                                <span className="flex-1 truncate pl-4">
+                                                  {t('settings.reports.attemptLabel', {
+                                                    n: String(attempt.attempt),
+                                                  })}
+                                                </span>
+                                                <span className="w-36 shrink-0 text-right tabular-nums whitespace-nowrap">
+                                                  {formatDateTimeGmt8(attempt.startedAt) ?? '—'}
+                                                </span>
+                                                <span className="w-64 shrink-0 text-right leading-snug">
+                                                  {attemptStatusLabel(attempt)}
+                                                </span>
+                                                <span className="w-20 text-right tabular-nums whitespace-nowrap">
+                                                  {formatDuration(attempt.activeSeconds) ?? '—'}
+                                                </span>
+                                                <span className="w-14 text-right tabular-nums">
+                                                  {attempt.scorePercent === null
+                                                    ? '—'
+                                                    : `${attempt.scorePercent}%`}
+                                                </span>
+                                                <span className="w-16" />
+                                                <span className="w-7" />
+                                              </li>
+                                            ))}
+                                        </Fragment>
                                       ))}
                                     </Fragment>
                                   ))}
@@ -580,6 +703,31 @@ export function ReportsPanel() {
           </Collapsible>
         ))}
       </div>
+
+      <AlertDialog
+        open={pendingRestart !== null}
+        onOpenChange={(open) => !open && setPendingRestart(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('settings.reports.restartConfirmTitle', {
+                course: pendingRestart?.courseName ?? '',
+                name: pendingRestart?.learnerName ?? '',
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('settings.reports.restartConfirmDescription')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('settings.accounts.cancelButton')}</AlertDialogCancel>
+            <AlertDialogAction disabled={restarting} onClick={() => void handleConfirmRestart()}>
+              {t('settings.reports.restartButton')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {summary !== null && groups.some((g) => g.unrestrictedCount > 0) && (
         <p className="text-xs text-muted-foreground">

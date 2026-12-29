@@ -78,6 +78,7 @@ describe('learnerCourseStatus', () => {
       slide: 0,
       totalSlides: 4,
       quizzesToSubmit: 0,
+      attempt: 1,
     });
   });
 
@@ -88,7 +89,7 @@ describe('learnerCourseStatus', () => {
         quizScores: {},
         completed: false,
       }),
-    ).toEqual({ state: 'in_progress', slide: 3, totalSlides: 4, quizzesToSubmit: 1 });
+    ).toEqual({ state: 'in_progress', slide: 3, totalSlides: 4, quizzesToSubmit: 1, attempt: 1 });
   });
 
   it('is completed when the course is marked complete', () => {
@@ -99,5 +100,22 @@ describe('learnerCourseStatus', () => {
         completed: true,
       }).state,
     ).toBe('completed');
+  });
+});
+
+describe('learnerCourseStatus after a restart', () => {
+  it('reports the attempt so the card can say "attempt 2"', () => {
+    const scenes: ProgressScene[] = [
+      { id: 's1', type: 'slide' },
+      { id: 's2', type: 'slide' },
+    ];
+    expect(
+      learnerCourseStatus(scenes, {
+        viewedSceneIds: [],
+        quizScores: {},
+        completed: false,
+        attempt: 2,
+      }),
+    ).toEqual({ state: 'in_progress', slide: 0, totalSlides: 2, quizzesToSubmit: 0, attempt: 2 });
   });
 });

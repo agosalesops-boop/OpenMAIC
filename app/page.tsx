@@ -1468,6 +1468,7 @@ function HomePage() {
                                       slide: 0,
                                       totalSlides: classroom.sceneCount,
                                       quizzesToSubmit: 0,
+                                      attempt: 1,
                                     })
                                   : undefined
                               }
@@ -2098,12 +2099,18 @@ function LearnerStatusLabel({ status }: { status: LearnerCourseStatus }) {
   if (status.state === 'in_progress') {
     return (
       <p className="mt-1 px-1 text-[12px] font-medium text-amber-600 dark:text-amber-400">
-        {status.slide > 0
-          ? t('home.courseInProgressSlide', {
-              slide: String(status.slide),
+        {status.attempt > 1
+          ? t('home.courseInProgressAttemptSlide', {
+              attempt: String(status.attempt),
+              slide: String(Math.max(status.slide, 1)),
               total: String(status.totalSlides),
             })
-          : t('home.courseInProgress')}
+          : status.slide > 0
+            ? t('home.courseInProgressSlide', {
+                slide: String(status.slide),
+                total: String(status.totalSlides),
+              })
+            : t('home.courseInProgress')}
         {status.quizzesToSubmit > 0 &&
           ` · ${t('home.courseQuizzesToSubmit', { count: String(status.quizzesToSubmit) })}`}
       </p>

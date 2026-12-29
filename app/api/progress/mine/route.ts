@@ -38,6 +38,8 @@ export async function GET(req: NextRequest) {
   const completedIds = new Set(completions.map((c) => c.stageId));
   for (const progress of progressList) {
     if (progress.completedAt) completedIds.add(progress.stageId);
+    // Restarted by a trainer: the attempt in progress decides.
+    else if (progress.attempt > 1) completedIds.delete(progress.stageId);
   }
   const progressById = new Map(progressList.map((p) => [p.stageId, p]));
   const stageIds = Array.from(new Set([...progressById.keys(), ...completedIds]));
@@ -50,6 +52,7 @@ export async function GET(req: NextRequest) {
       viewedSceneIds: progress?.viewedSceneIds ?? [],
       quizScores: progress?.quizScores ?? {},
       completed: completedIds.has(stageId),
+      attempt: progress?.attempt ?? 1,
     });
   }
   return apiSuccess({ courses });

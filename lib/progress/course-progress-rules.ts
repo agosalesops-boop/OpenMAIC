@@ -70,6 +70,8 @@ export interface LearnerCourseStatus {
   totalSlides: number;
   /** Quizzes the learner has already passed by without submitting. */
   quizzesToSubmit: number;
+  /** 1, or 2+ when a trainer restarted the course. */
+  attempt: number;
 }
 
 /**
@@ -82,18 +84,22 @@ export function learnerCourseStatus(
     viewedSceneIds: readonly string[];
     quizScores: Record<string, QuizScore>;
     completed: boolean;
+    attempt?: number;
   } | null,
 ): LearnerCourseStatus {
   const totalSlides = scenes.length;
+  const attempt = progress?.attempt ?? 1;
   if (progress?.completed) {
-    return { state: 'completed', slide: totalSlides, totalSlides, quizzesToSubmit: 0 };
+    return { state: 'completed', slide: totalSlides, totalSlides, quizzesToSubmit: 0, attempt };
   }
-  if (!progress) return { state: 'not_started', slide: 0, totalSlides, quizzesToSubmit: 0 };
+  if (!progress) {
+    return { state: 'not_started', slide: 0, totalSlides, quizzesToSubmit: 0, attempt };
+  }
   const slide = furthestSlide(scenes, progress.viewedSceneIds);
   const quizzesToSubmit = scenes
     .slice(0, slide)
     .filter((scene) => isQuizScene(scene) && !(scene.id in progress.quizScores)).length;
-  return { state: 'in_progress', slide, totalSlides, quizzesToSubmit };
+  return { state: 'in_progress', slide, totalSlides, quizzesToSubmit, attempt };
 }
 
 /**

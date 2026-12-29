@@ -45,6 +45,32 @@ export interface CourseProgressSummary {
   /** First-attempt points earned / available across the submitted quizzes. */
   quizEarned?: number;
   quizTotal?: number;
+  /** Attempt this progress belongs to: 1, or 2+ after a trainer restart. */
+  attempt?: number;
+}
+
+/** An earlier, finished attempt of a restarted course (from course_attempts). */
+export interface PastAttemptSummary {
+  attempt: number;
+  startedAt: Date;
+  completedAt: Date | null;
+  activeSeconds: number;
+  /** Points earned / available across that attempt's quizzes. */
+  quizEarned: number;
+  quizTotal: number;
+}
+
+/** One attempt of a course, as Reports show it under the course. */
+export interface CourseAttemptRow {
+  attempt: number;
+  /** ISO timestamps. */
+  startedAt: string | null;
+  completedAt: string | null;
+  status: 'completed' | 'in_progress';
+  activeSeconds: number;
+  scorePercent: number | null;
+  slideReached: number | null;
+  totalSlides: number | null;
 }
 
 /** A course's current scene, as needed to work out what a learner still lacks. */
@@ -121,6 +147,12 @@ export interface LearnerCourseStatus {
   missingSlides: number | null;
   /** In progress only: quiz slides not submitted yet; null when unknown. */
   missingQuizzes: number | null;
+  /** Attempts so far (1 = never restarted). */
+  attemptCount: number;
+  /** Every tracked attempt, oldest first (empty when not tracked). */
+  attempts: CourseAttemptRow[];
+  /** The trainer may restart it: current attempt finished, tracked automatically. */
+  canRestart: boolean;
 }
 
 export interface LearnerReport {
@@ -186,6 +218,8 @@ export interface BuildSummaryInput {
   manualCompletions?: Map<string, Set<string>>;
   /** stageId -> the course's current scenes (id + type), in play order. */
   courseScenes?: Map<string, ReportScene[]>;
+  /** accountId -> (stageId -> earlier finished attempts, oldest first). */
+  pastAttempts?: Map<string, Map<string, PastAttemptSummary[]>>;
   now?: Date;
 }
 
@@ -209,6 +243,7 @@ export function buildLearnerReport(
   progress?: Map<string, CourseProgressSummary>,
   manualIds?: Set<string>,
   courseScenes?: Map<string, ReportScene[]>,
+  pastAttempts?: Map<string, PastAttemptSummary[]>,
 ): LearnerReport {
   const unrestricted = !assignedIds || assignedIds.length === 0;
   const assignedSet = new Set(assignedIds ?? []);
@@ -219,10 +254,21 @@ export function buildLearnerReport(
     const tracked = progress?.get(course.id);
     // A manual completion with no automatic finish has no duration/score to show.
     const manual = at !== null && (manualIds?.has(course.id) ?? false) && !tracked?.completedAt;
-    const status: CourseStatus =
-      at !== null ? 'completed' : tracked ? 'in_progress' : 'not_started';
+    const past = pastAttempts?.get(course.id) ?? [];
+    const restarted = past.length > 0 && !!tracked && (tracked.attempt ?? 1) > 1;
+    // After a restart the course still counts as completed (it was finished
+    // once), but its status follows the attempt in progress.
+    const status: CourseStatus = restarted
+      ? tracked?.completedAt
+        ? 'completed'
+        : 'in_progress'
+      : at !== null
+        ? 'completed'
+        : tracked
+          ? 'in_progress'
+          : 'not_started';
     const scenes = courseScenes?.get(course.id);
-    const points =
+    const currentPoints =
       tracked && !manual
         ? courseScorePoints(
             tracked,
@@ -234,6 +280,45 @@ export function buildLearnerReport(
               }),
           )
         : null;
+    // The course score (and the averages built on it) is the FIRST attempt's.
+    const first: PastAttemptSummary | undefined = past[0];
+    const points = restarted
+      ? first && first.quizTotal > 0
+        ? { earned: first.quizEarned, total: first.quizTotal }
+        : null
+      : currentPoints;
+    const attempts: CourseAttemptRow[] = [];
+    if (tracked && !manual) {
+      if (restarted) {
+        for (const a of past) {
+          attempts.push({
+            attempt: a.attempt,
+            startedAt: a.startedAt.toISOString(),
+            completedAt: a.completedAt ? a.completedAt.toISOString() : null,
+            status: 'completed',
+            activeSeconds: a.activeSeconds,
+            scorePercent: pointsPercent(
+              a.quizTotal > 0 ? { earned: a.quizEarned, total: a.quizTotal } : null,
+            ),
+            slideReached: null,
+            totalSlides: null,
+          });
+        }
+      }
+      attempts.push({
+        attempt: restarted ? (tracked.attempt ?? 1) : 1,
+        startedAt: tracked.startedAt ? tracked.startedAt.toISOString() : null,
+        completedAt: tracked.completedAt ? tracked.completedAt.toISOString() : null,
+        status: tracked.completedAt ? 'completed' : 'in_progress',
+        activeSeconds: tracked.activeSeconds,
+        scorePercent: pointsPercent(currentPoints),
+        slideReached: tracked.slideReached,
+        totalSlides: scenes?.length ?? tracked.totalSlides,
+      });
+    }
+    const latestCompletion = restarted
+      ? (tracked?.completedAt ?? past[past.length - 1]?.completedAt ?? at)
+      : at;
     let missingSlides: number | null = null;
     let missingQuizzes: number | null = null;
     if (status === 'in_progress' && tracked && scenes && tracked.viewedSceneIds) {
@@ -246,19 +331,33 @@ export function buildLearnerReport(
       stageId: course.id,
       name: course.name,
       folderName: course.folderName ?? null,
-      startedAt: tracked?.startedAt ? tracked.startedAt.toISOString() : null,
-      completed: at !== null,
-      completedAt: at ? at.toISOString() : null,
+      // The course row shows when the learner first started it.
+      startedAt:
+        restarted && first
+          ? first.startedAt.toISOString()
+          : tracked?.startedAt
+            ? tracked.startedAt.toISOString()
+            : null,
+      completed: at !== null || restarted,
+      completedAt: latestCompletion ? latestCompletion.toISOString() : null,
       status,
       manual,
       slideReached: tracked && !manual ? tracked.slideReached : null,
       totalSlides: tracked && !manual ? (scenes?.length ?? tracked.totalSlides) : null,
-      activeSeconds: tracked && !manual ? tracked.activeSeconds : null,
+      // Time from all attempts adds up.
+      activeSeconds:
+        tracked && !manual
+          ? tracked.activeSeconds +
+            (restarted ? past.reduce((sum, a) => sum + a.activeSeconds, 0) : 0)
+          : null,
       scorePercent: pointsPercent(points),
       scoreEarned: points?.earned ?? null,
       scoreTotal: points?.total ?? null,
       missingSlides,
       missingQuizzes,
+      attemptCount: attempts.length > 0 ? attempts[attempts.length - 1].attempt : 1,
+      attempts,
+      canRestart: !!tracked && !manual && !!tracked.completedAt,
     };
   });
   const completedCount = statuses.filter((s) => s.completed).length;
@@ -405,6 +504,7 @@ export function buildDashboardSummary(input: BuildSummaryInput): DashboardSummar
         input.progress?.get(learner.id),
         input.manualCompletions?.get(learner.id),
         input.courseScenes,
+        input.pastAttempts?.get(learner.id),
       ),
     ),
   };
@@ -545,6 +645,8 @@ export interface CsvLabels {
   missingSlides: string;
   /** Day (folder) column for courses in no folder. */
   noFolder: string;
+  /** "{n}" is the attempt number, e.g. "In progress (attempt {n})". */
+  inProgressAttempt: string;
 }
 
 export const DEFAULT_CSV_LABELS: CsvLabels = {
@@ -561,6 +663,7 @@ export const DEFAULT_CSV_LABELS: CsvLabels = {
   missingQuizzes: '{n} quiz(zes) not submitted',
   missingSlides: '{n} slide(s) not viewed',
   noFolder: 'Other',
+  inProgressAttempt: 'In progress (attempt {n})',
 };
 
 /** True when the learner's furthest slide is the course's last slide. */
@@ -597,16 +700,21 @@ export function courseStatusText(
     | 'slide'
     | 'missingQuizzes'
     | 'missingSlides'
+    | 'inProgressAttempt'
   >,
 ): string {
   if (course.status === 'completed') {
     return course.manual ? `${labels.completed} ${labels.manual}` : labels.completed;
   }
   if (course.status === 'not_started') return labels.notStarted;
-  const base =
+  const slideText =
     course.slideReached && course.totalSlides
       ? `${labels.slide} ${course.slideReached} / ${course.totalSlides}`
       : labels.inProgress;
+  const base =
+    course.attemptCount > 1
+      ? `${labels.inProgressAttempt.replace('{n}', String(course.attemptCount))} · ${slideText}`
+      : slideText;
   // Only explain what is missing once the learner has reached the last slide --
   // before that, "Slide x / N" already says the course is unfinished.
   const missing = reachedLastSlide(course) ? missingText(course, labels) : '';
@@ -625,6 +733,7 @@ export const CSV_HEADER = [
   'Learner avg score %',
   'Day (folder)',
   'Course',
+  'Attempt',
   'Started (GMT+8)',
   'Status',
   'Duration',
@@ -657,24 +766,54 @@ export function buildDashboardCsv(
         learner.averageScorePercent,
       ];
       if (learner.courses.length === 0) {
-        lines.push([...base, null, null, null, null, null, null, null].map(csvCell).join(','));
+        lines.push(
+          [...base, null, null, null, null, null, null, null, null].map(csvCell).join(','),
+        );
         continue;
       }
       for (const course of [...learner.courses].sort(compareReportCourses)) {
-        lines.push(
-          [
-            ...base,
-            course.folderName ?? labels.noFolder,
-            course.name,
-            csvDateTimeGmt8(course.startedAt),
-            courseStatusText(course, labels),
-            formatDuration(course.activeSeconds),
-            course.scorePercent,
-            course.completedAt ? course.completedAt.slice(0, 10) : null,
-          ]
-            .map(csvCell)
-            .join(','),
-        );
+        if (course.attemptCount <= 1) {
+          lines.push(
+            [
+              ...base,
+              course.folderName ?? labels.noFolder,
+              course.name,
+              1,
+              csvDateTimeGmt8(course.startedAt),
+              courseStatusText(course, labels),
+              formatDuration(course.activeSeconds),
+              course.scorePercent,
+              course.completedAt ? course.completedAt.slice(0, 10) : null,
+            ]
+              .map(csvCell)
+              .join(','),
+          );
+          continue;
+        }
+        // Restarted course: one row per attempt, each with its own numbers.
+        for (const attempt of course.attempts) {
+          const status =
+            attempt.status === 'completed'
+              ? labels.completed
+              : attempt.slideReached && attempt.totalSlides
+                ? `${labels.slide} ${attempt.slideReached} / ${attempt.totalSlides}`
+                : labels.inProgress;
+          lines.push(
+            [
+              ...base,
+              course.folderName ?? labels.noFolder,
+              course.name,
+              attempt.attempt,
+              csvDateTimeGmt8(attempt.startedAt),
+              status,
+              formatDuration(attempt.activeSeconds),
+              attempt.scorePercent,
+              attempt.completedAt ? attempt.completedAt.slice(0, 10) : null,
+            ]
+              .map(csvCell)
+              .join(','),
+          );
+        }
       }
     }
   }

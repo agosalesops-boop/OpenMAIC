@@ -161,9 +161,22 @@ export function CourseProgressTracker({ stageId }: { stageId: string }) {
         ) => {
           if (!cancelled && data && Array.isArray(data.submittedQuizIds)) {
             const viewed = Array.isArray(data.viewedSceneIds) ? [...data.viewedSceneIds] : [];
-            // The scene already on screen counts as reached.
-            const onScreen = useStageStore.getState().currentSceneId;
-            if (onScreen) viewed.push(onScreen);
+            const stage = useStageStore.getState();
+            const firstScene = stage.scenes[0]?.id ?? null;
+            if (
+              useAccessRoleStore.getState().role === 'learner' &&
+              viewed.length === 0 &&
+              data.completed !== true &&
+              firstScene &&
+              stage.currentSceneId !== firstScene
+            ) {
+              // Nothing reached yet (a new start, or a trainer restart): begin at
+              // slide 1 rather than wherever the course was last left open.
+              stage.setCurrentSceneId(firstScene);
+            } else if (stage.currentSceneId) {
+              // The scene already on screen counts as reached.
+              viewed.push(stage.currentSceneId);
+            }
             useQuizGateStore
               .getState()
               .setSubmitted(stageId, data.submittedQuizIds, data.completed === true, viewed);

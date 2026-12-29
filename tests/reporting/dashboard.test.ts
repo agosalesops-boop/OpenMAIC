@@ -173,16 +173,16 @@ describe('CSV export', () => {
     expect(csv.startsWith('﻿')).toBe(true);
     const lines = csv.slice(1).trimEnd().split('\r\n');
     expect(lines[0]).toBe(
-      'Batch,Learner,Account status,Scope,Learner courses,Learner completed,Learner completion %,Learner total time,Learner avg score %,Day (folder),Course,Started (GMT+8),Status,Duration,Score %,Completed on',
+      'Batch,Learner,Account status,Scope,Learner courses,Learner completed,Learner completion %,Learner total time,Learner avg score %,Day (folder),Course,Attempt,Started (GMT+8),Status,Duration,Score %,Completed on',
     );
     expect(lines[1]).toBe(
-      'Sept A,ANN,Active,Assigned,1,1,100,,,Other,Intro,,Completed,,,2026-09-10',
+      'Sept A,ANN,Active,Assigned,1,1,100,,,Other,Intro,1,,Completed,,,2026-09-10',
     );
     expect(lines[2]).toBe(
-      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,,,Other,Intro,,Not started,,,',
+      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,,,Other,Intro,1,,Not started,,,',
     );
     expect(lines[3]).toBe(
-      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,,,Other,"Pricing, advanced",,Not started,,,',
+      'Ungrouped,ZED,Active,Unrestricted (whole library),2,0,0,,,Other,"Pricing, advanced",1,,Not started,,,',
     );
     expect(lines).toHaveLength(4);
   });
@@ -198,7 +198,7 @@ describe('CSV export', () => {
       .slice(1)
       .trimEnd()
       .split('\r\n');
-    expect(lines[1]).toBe('Ungrouped,SOLO,Active,Unrestricted (whole library),0,0,,,,,,,,,,');
+    expect(lines[1]).toBe('Ungrouped,SOLO,Active,Unrestricted (whole library),0,0,,,,,,,,,,,');
   });
 });
 
@@ -273,16 +273,16 @@ describe('automatic progress in the report', () => {
       .trimEnd()
       .split('\r\n');
     expect(lines[1]).toBe(
-      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Keno,,Completed,42 min,75,2026-11-20',
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Keno,1,,Completed,42 min,75,2026-11-20',
     );
     expect(lines[2]).toBe(
-      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Old course,,Completed (manual),,,2026-11-01',
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Old course,1,,Completed (manual),,,2026-11-01',
     );
     expect(lines[3]).toBe(
-      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Pricing,,Slide 3 / 8,5 min,,',
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Pricing,1,,Slide 3 / 8,5 min,,',
     );
     expect(lines[4]).toBe(
-      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Soccer,,Not started,,,',
+      'Nov A,ANN,Active,Assigned,4,2,50,47 min,75,Other,Soccer,1,,Not started,,,',
     );
   });
 });
@@ -651,5 +651,101 @@ describe('courses grouped by folder (Day)', () => {
     expect(formatDateTimeGmt8('2026-12-31T20:10:00Z')).toBe('1 Jan 2027, 04:10');
     expect(csvDateTimeGmt8('2026-12-22T04:35:00Z')).toBe('2026-12-22 12:35');
     expect(formatDateTimeGmt8(null)).toBeNull();
+  });
+});
+
+describe('restarted courses (attempts)', () => {
+  const summary = buildDashboardSummary({
+    courses: [{ id: 'k', name: 'Keno', folderName: 'Day 3' }],
+    learners: [learner('ann', 'Dec')],
+    assignments: new Map([['ann', ['k']]]),
+    completions: new Map([['ann', done({ k: '2026-12-22T05:00:00Z' })]]),
+    progress: new Map([
+      [
+        'ann',
+        new Map([
+          [
+            'k',
+            {
+              attempt: 2,
+              startedAt: new Date('2026-12-28T02:00:00Z'),
+              activeSeconds: 300,
+              slideReached: 4,
+              totalSlides: 9,
+              scorePercent: 50,
+              completedAt: null,
+              quizEarned: 1,
+              quizTotal: 2,
+              submittedQuizIds: ['q1'],
+              viewedSceneIds: ['s1', 's2', 's3', 's4'],
+            },
+          ],
+        ]),
+      ],
+    ]),
+    pastAttempts: new Map([
+      [
+        'ann',
+        new Map([
+          [
+            'k',
+            [
+              {
+                attempt: 1,
+                startedAt: new Date('2026-12-22T04:00:00Z'),
+                completedAt: new Date('2026-12-22T05:00:00Z'),
+                activeSeconds: 1200,
+                quizEarned: 6,
+                quizTotal: 10,
+              },
+            ],
+          ],
+        ]),
+      ],
+    ]),
+    courseScenes: new Map([
+      ['k', [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => ({ id: `s${i}`, type: 'slide' }))],
+    ]),
+  });
+  const course = summary.learners[0].courses[0];
+
+  it('still counts as completed while attempt 2 is in progress', () => {
+    expect(course.completed).toBe(true);
+    expect(course.status).toBe('in_progress');
+    expect(summary.learners[0].completedCount).toBe(1);
+    expect(course.attemptCount).toBe(2);
+    expect(course.canRestart).toBe(false);
+  });
+
+  it('keeps the first attempt score, adds up time, starts at attempt 1', () => {
+    expect(course.scorePercent).toBe(60);
+    expect(summary.learners[0].averageScorePercent).toBe(60);
+    expect(course.activeSeconds).toBe(1500);
+    expect(course.startedAt).toBe('2026-12-22T04:00:00.000Z');
+  });
+
+  it('lists every attempt with its own numbers', () => {
+    expect(
+      course.attempts.map((a) => [a.attempt, a.status, a.activeSeconds, a.scorePercent]),
+    ).toEqual([
+      [1, 'completed', 1200, 60],
+      [2, 'in_progress', 300, 50],
+    ]);
+  });
+
+  it('shows the attempt in the status and writes one CSV row per attempt', () => {
+    expect(courseStatusText(course, DEFAULT_CSV_LABELS)).toBe(
+      'In progress (attempt 2) · Slide 4 / 9',
+    );
+    const lines = buildDashboardCsv(groupLearnersByBatch(summary.learners))
+      .slice(1)
+      .trimEnd()
+      .split('\r\n');
+    expect(lines[1]).toBe(
+      'Dec,ANN,Active,Assigned,1,1,100,25 min,60,Day 3,Keno,1,2026-12-22 12:00,Completed,20 min,60,2026-12-22',
+    );
+    expect(lines[2]).toBe(
+      'Dec,ANN,Active,Assigned,1,1,100,25 min,60,Day 3,Keno,2,2026-12-28 10:00,Slide 4 / 9,5 min,50,',
+    );
   });
 });

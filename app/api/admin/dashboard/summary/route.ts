@@ -14,7 +14,7 @@ import type { NextRequest } from 'next/server';
 import type { DocumentFolderStore } from '@openmaic/storage';
 
 import { listAccounts } from '@/lib/persistence/accounts';
-import { listScenesForStages } from '@/lib/persistence/course-progress';
+import { listAllPastAttempts, listScenesForStages } from '@/lib/persistence/course-progress';
 import {
   listAllAssignments,
   listAllCompletions,
@@ -22,7 +22,7 @@ import {
   listManualCompletions,
 } from '@/lib/persistence/reporting';
 import { getServerPersistenceProvider } from '@/lib/persistence/server-provider';
-import { buildDashboardSummary } from '@/lib/reporting/dashboard';
+import { buildDashboardSummary, type PastAttemptSummary } from '@/lib/reporting/dashboard';
 import { getOwnerScopedDocumentStore } from '@/lib/server/agent-runtime/owner-scoped-documents';
 import { ownerJson } from '@/lib/server/agent-runtime/route-response';
 import { withRequestOwnerId } from '@/lib/server/agent-runtime/with-owner';
@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
     const { pool } = await getServerPersistenceProvider(connectionString);
     const store = await getOwnerScopedDocumentStore(ownerId);
 
-    const [documents, accounts, assignments, completions, progress, manualCompletions] =
+    const [documents, accounts, assignments, completions, progress, manualCompletions, past] =
       await Promise.all([
         store.listDocuments(),
         listAccounts(pool),
@@ -53,7 +53,28 @@ export async function GET(req: NextRequest) {
         listAllCompletions(pool),
         listAllProgress(pool),
         listManualCompletions(pool),
+        listAllPastAttempts(pool),
       ]);
+
+    // Earlier attempts of restarted courses, as Reports need them.
+    const pastAttempts = new Map<string, Map<string, PastAttemptSummary[]>>();
+    for (const [accountId, byStage] of past) {
+      const inner = new Map<string, PastAttemptSummary[]>();
+      for (const [stageId, list] of byStage) {
+        inner.set(
+          stageId,
+          list.map((a) => ({
+            attempt: a.attempt,
+            startedAt: a.startedAt,
+            completedAt: a.completedAt,
+            activeSeconds: a.activeSeconds,
+            quizEarned: Object.values(a.quizScores).reduce((sum, q) => sum + q.earned, 0),
+            quizTotal: Object.values(a.quizScores).reduce((sum, q) => sum + q.total, 0),
+          })),
+        );
+      }
+      pastAttempts.set(accountId, inner);
+    }
 
     // Current scenes per course, so Reports can say exactly what is missing
     // ("1 quiz not submitted") and reflect slides added after a learner started.
@@ -85,6 +106,7 @@ export async function GET(req: NextRequest) {
       progress,
       manualCompletions,
       courseScenes,
+      pastAttempts,
     });
 
     return ownerJson({ success: true, ...summary }, 200, responseHeaders);

@@ -381,12 +381,6 @@ export function AccountsPanel() {
     });
   }
 
-  function selectBatch(label: string) {
-    setSelectedLearners(
-      new Set(learnerRows.filter((a) => !a.revokedAt && a.batchLabel === label).map((a) => a.id)),
-    );
-  }
-
   const courseGroups = allCourses ? groupCoursesByFolder(allCourses, folders) : [];
 
   async function handleSaveCourses() {
@@ -502,18 +496,6 @@ export function AccountsPanel() {
       {/* Bulk selection toolbar */}
       {learnerRows.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <Select value="" onValueChange={selectBatch}>
-            <SelectTrigger className="h-8 w-48 text-xs" disabled={batchLabels.length === 0}>
-              <SelectValue placeholder={t('settings.accounts.selectBatchPlaceholder')} />
-            </SelectTrigger>
-            <SelectContent>
-              {batchLabels.map((label) => (
-                <SelectItem key={label} value={label}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
           {selectedLearners.size > 0 && (
             <Button
               variant="ghost"
