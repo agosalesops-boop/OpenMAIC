@@ -149,6 +149,8 @@ describe('course progress persistence', () => {
     ]);
     // The course still counts as completed.
     expect(await getCompletion(pool as never, accountId, 'c1')).not.toBeNull();
+    // Reports read the attempt number too.
+    expect((await listAllProgress(pool as never)).get(accountId)?.get('c1')?.attempt).toBe(2);
   });
 
   it('restarts a course that shows as completed even when its progress is unfinished', async () => {

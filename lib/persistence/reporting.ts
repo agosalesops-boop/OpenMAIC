@@ -64,7 +64,7 @@ export async function listAllProgress(
 ): Promise<Map<string, Map<string, CourseProgressSummary>>> {
   const result = await queryable.query<CourseProgressRow>(
     `SELECT account_id, stage_id, started_at, last_active_at, active_seconds,
-       viewed_scene_ids, quiz_scores, max_slide, total_slides, completed_at
+       viewed_scene_ids, quiz_scores, max_slide, total_slides, completed_at, attempt
      FROM course_progress`,
   );
   const map = new Map<string, Map<string, CourseProgressSummary>>();
