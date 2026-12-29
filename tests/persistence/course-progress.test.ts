@@ -150,4 +150,17 @@ describe('course progress persistence', () => {
     // The course still counts as completed.
     expect(await getCompletion(pool as never, accountId, 'c1')).not.toBeNull();
   });
+
+  it('restarts a course that shows as completed even when its progress is unfinished', async () => {
+    await recordCompletion(pool as never, accountId, 'e', 'auto');
+    await recordActivity(pool as never, accountId, 'e', { sceneId: 's1', activeSeconds: 20 });
+    expect((await restartCourse(pool as never, accountId, 'e', 'admin'))?.attempt).toBe(2);
+
+    // Completed by hand with no tracked progress: an empty attempt 1, then attempt 2.
+    await recordCompletion(pool as never, accountId, 'k', 'manual');
+    expect((await restartCourse(pool as never, accountId, 'k', 'admin'))?.attempt).toBe(2);
+    const past = (await listAllPastAttempts(pool as never)).get(accountId);
+    expect(past?.get('e')?.map((a) => [a.attempt, a.activeSeconds])).toEqual([[1, 20]]);
+    expect(past?.get('k')?.map((a) => [a.attempt, a.activeSeconds])).toEqual([[1, 0]]);
+  });
 });

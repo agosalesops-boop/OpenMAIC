@@ -252,10 +252,11 @@ export function buildLearnerReport(
   const statuses: LearnerCourseStatus[] = inScope.map((course) => {
     const at = completedAt?.get(course.id) ?? null;
     const tracked = progress?.get(course.id);
-    // A manual completion with no automatic finish has no duration/score to show.
-    const manual = at !== null && (manualIds?.has(course.id) ?? false) && !tracked?.completedAt;
     const past = pastAttempts?.get(course.id) ?? [];
     const restarted = past.length > 0 && !!tracked && (tracked.attempt ?? 1) > 1;
+    // A manual completion with no automatic finish has no duration/score to show.
+    const manual =
+      at !== null && (manualIds?.has(course.id) ?? false) && !tracked?.completedAt && !restarted;
     // After a restart the course still counts as completed (it was finished
     // once), but its status follows the attempt in progress.
     const status: CourseStatus = restarted
@@ -357,7 +358,8 @@ export function buildLearnerReport(
       missingQuizzes,
       attemptCount: attempts.length > 0 ? attempts[attempts.length - 1].attempt : 1,
       attempts,
-      canRestart: !!tracked && !manual && !!tracked.completedAt,
+      // Any completed course (as shown) can be restarted, except a redo still in progress.
+      canRestart: restarted ? !!tracked?.completedAt : at !== null || !!tracked?.completedAt,
     };
   });
   const completedCount = statuses.filter((s) => s.completed).length;

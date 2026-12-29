@@ -335,8 +335,13 @@ export interface PastAttempt {
  * attempt is kept in `course_attempts`, and the learner's progress starts
  * over as the next attempt -- slides and quizzes locked again from slide 1,
  * time counted from zero. The course's `completions` row stays, so it still
- * counts as completed. Returns the new progress, or null when the course is
- * not (yet) completed by this learner.
+ * counts as completed.
+ *
+ * "Completed" is what Reports show: a `completions` row (automatic or marked
+ * by an admin) or a finished progress row. A course already restarted and
+ * not yet finished again cannot be restarted. A course completed by hand with
+ * no tracked progress gets an empty attempt 1 (its completion date only).
+ * Returns the new progress, or null when there is nothing to restart.
  */
 export async function restartCourse(
   queryable: Queryable,
@@ -344,19 +349,55 @@ export async function restartCourse(
   stageId: string,
   restartedBy: string | null,
 ): Promise<CourseProgress | null> {
+  const current = await getCourseProgress(queryable, accountId, stageId);
+  const completion = await queryable.query<
+    { completed_at: Date | string } & Record<string, unknown>
+  >('SELECT completed_at FROM completions WHERE account_id = $1 AND stage_id = $2', [
+    accountId,
+    stageId,
+  ]);
+  const completedAt =
+    current?.completedAt ??
+    (completion.rows[0] && current?.attempt !== undefined && current.attempt > 1
+      ? null
+      : completion.rows[0]
+        ? toDate(completion.rows[0].completed_at)
+        : null);
+  if (!completedAt) return null;
+
+  if (!current) {
+    // Completed by hand, never tracked: keep an empty attempt 1, start attempt 2.
+    await queryable.query(
+      `INSERT INTO course_attempts (account_id, stage_id, attempt, started_at, completed_at,
+         restarted_by)
+       VALUES ($1, $2, 1, $3, $3, $4)
+       ON CONFLICT (account_id, stage_id, attempt) DO NOTHING`,
+      [accountId, stageId, completedAt, restartedBy],
+    );
+    const inserted = await queryable.query<CourseProgressRow>(
+      `INSERT INTO course_progress (account_id, stage_id, attempt) VALUES ($1, $2, 2)
+       ON CONFLICT (account_id, stage_id) DO NOTHING
+       RETURNING ${PROGRESS_COLUMNS}`,
+      [accountId, stageId],
+    );
+    const row = inserted.rows[0];
+    return row ? rowToCourseProgress(row) : null;
+  }
+
+  await queryable.query(
+    `INSERT INTO course_attempts (account_id, stage_id, attempt, started_at, completed_at,
+       active_seconds, viewed_scene_ids, quiz_scores, max_slide, total_slides, restarted_by)
+     SELECT account_id, stage_id, attempt, started_at, $3, active_seconds,
+       viewed_scene_ids, quiz_scores, max_slide, total_slides, $4
+     FROM course_progress
+     WHERE account_id = $1 AND stage_id = $2 AND attempt = $5
+     ON CONFLICT (account_id, stage_id, attempt) DO NOTHING`,
+    [accountId, stageId, completedAt, restartedBy, current.attempt],
+  );
+  // Only moves on from the attempt just archived, so a double click restarts once.
   const result = await queryable.query<CourseProgressRow>(
-    `WITH archived AS (
-       INSERT INTO course_attempts (account_id, stage_id, attempt, started_at, completed_at,
-         active_seconds, viewed_scene_ids, quiz_scores, max_slide, total_slides, restarted_by)
-       SELECT account_id, stage_id, attempt, started_at, completed_at, active_seconds,
-         viewed_scene_ids, quiz_scores, max_slide, total_slides, $3
-       FROM course_progress
-       WHERE account_id = $1 AND stage_id = $2 AND completed_at IS NOT NULL
-       ON CONFLICT (account_id, stage_id, attempt) DO NOTHING
-       RETURNING account_id, stage_id, attempt
-     )
-     UPDATE course_progress p SET
-       attempt = a.attempt + 1,
+    `UPDATE course_progress SET
+       attempt = attempt + 1,
        started_at = now(),
        last_active_at = now(),
        active_seconds = 0,
@@ -364,10 +405,9 @@ export async function restartCourse(
        quiz_scores = '{}'::jsonb,
        max_slide = 0,
        completed_at = NULL
-     FROM archived a
-     WHERE p.account_id = a.account_id AND p.stage_id = a.stage_id
-     RETURNING ${PROGRESS_COLUMNS.replace(/(\w+)/g, 'p.$1')}`,
-    [accountId, stageId, restartedBy],
+     WHERE account_id = $1 AND stage_id = $2 AND attempt = $3
+     RETURNING ${PROGRESS_COLUMNS}`,
+    [accountId, stageId, current.attempt],
   );
   const row = result.rows[0];
   return row ? rowToCourseProgress(row) : null;
